@@ -1,0 +1,427 @@
+"""Trusted solver jobs that run inside the isolated worker (Task 02C-5).
+
+    text  --route--> exactly one safe parser --> parsed SymPy objects --> one fixed handler
+    LaTeX --parse_safe_latex----------------^
+
+``solve_text`` and ``solve_latex`` are the only entry points. The parsed objects are used directly:
+nothing is turned back into text and parsed again, there is no fallback to the legacy parsers (their
+modules are not even imported) and no string reaches ``sympify``, ``eval`` or ``lambdify``.
+
+Existing algorithms are reused where they are sound for already validated input (real-aware
+differentiation/integration, limits, matrices). These parts of ``basic_solver`` are deliberately not
+used: numeric quadrature (``lambdify`` executes generated code), reordering of integral bounds (the
+safe parser has already fixed the order), ``conds="none"`` (drops convergence conditions) and
+returning only the first ODE solution.
+
+Result: a flat mapping of strings (the protocol's output format). Always present: ``operation``,
+``status``, ``answer`` and ``answer_latex``. ``solutions``, ``conditions`` and
+``domain_restrictions`` are JSON arrays in a string. Status values:
+
+    solved            exact answer (equations: under ``conditions``, if any)
+    conditional       exact answer that only holds under the conditions in it and in ``conditions``
+    no_closed_form    ``answer`` still contains an integral; ``approx`` is numeric if available
+    identity / no_solution / no_solution_found / parametric    equations and linear systems
+    infinite / does_not_exist / divergent / undefined          limits, integrals, inverses
+    true / false      an equation without variables
+
+``solutions_complete`` is "true" only if every (complex) solution is known to be listed (see
+``solver_equations``), else "not_guaranteed" (``sin(x) = 1/2`` lists two of infinitely many).
+``domain_restrictions``: where the expression or equation as written is undefined, for example
+``x - 1 != 0`` for ``(x^2 - 1)/(x - 1)``. Not reported yet for calculus, ODE and matrix input.
+
+Errors: only the safe parser's own exceptions and ``UnsupportedProblemError`` become messages for
+the user; anything else is an internal error (see ``worker._run``). Time and memory are bounded by
+the worker's limits, the size of the answer by ``_check_size`` before it is printed.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from types import MappingProxyType, SimpleNamespace
+from typing import Any, Callable, Iterable
+
+from sympy import (
+    Abs, Derivative, Eq, Expr, Float, Integral, Limit, Matrix, MatrixBase, N, Order, Rational, Symbol,
+    dsolve, latex, nan, oo, simplify, zoo,
+)
+from sympy.matrices.exceptions import MatrixError
+from sympy.polys.polyerrors import BasePolynomialError
+
+from mathbridge.execution.solver_equations import Restrictions, Solutions, solve_equation, solve_system
+from mathbridge.execution.solver_errors import UnsupportedProblemError
+from mathbridge.execution.solver_integrals import IntegralResult, definite, indefinite
+from mathbridge.parser.builder import parse_domain_restrictions, parse_safe_equation, parse_safe_expression
+from mathbridge.parser.commands import SafeCommand, looks_like_command, parse_safe_command
+from mathbridge.parser.latex import parse_safe_latex
+from mathbridge.parser.limits import LimitExceededError, UndefinedExpressionError
+from mathbridge.parser.matrices import SafeMatrixCommand, looks_like_matrix_input, parse_safe_matrix_command
+from mathbridge.parser.ode import SafeODE
+from mathbridge.parser.tokenizer import AmbiguousNotationError
+from mathbridge.solver.basic_solver import _solve_limit, safe_real_diff
+from mathbridge.solver.matrix_solver import solve_matrix_problem
+
+MAX_ANSWER_UNITS = 20_000    # expression nodes + number digits in one printed value
+MAX_INTEGER_DIGITS = 4_000   # one number (Python refuses to print more than 4300 digits)
+MAX_OUTPUT_CHARS = 200_000   # all fields together (the protocol allows 256 KiB)
+
+# Command words of the existing app without a safe path yet: a clear answer instead of a syntax error.
+_UNSUPPORTED_RE = re.compile(
+    r"(?:taylor|maclaurin|series|graph3d|graph|plot3d|plot|factor|expand)(?=[ \t(]|$)", re.IGNORECASE
+)
+_SIMPLIFY_RE = re.compile(r"(?:simplify|evaluate)(?:[ \t]+|(?=\())", re.IGNORECASE)
+
+Output = dict[str, str]
+
+
+# ---------------------------------------------------------------------------
+# Bounded output
+# ---------------------------------------------------------------------------
+
+
+def _check_size(value: Any) -> None:
+    """Reject a value that is too large to print, without printing it or its numbers."""
+    units, stack = 0, [value]
+    while stack:
+        item = stack.pop()
+        units += 1
+        if isinstance(item, MatrixBase):
+            stack.extend(item.flat())
+        elif isinstance(item, Rational):
+            digits = max(item.p.bit_length(), item.q.bit_length()) * 30103 // 100000
+            if digits > MAX_INTEGER_DIGITS:
+                units = MAX_ANSWER_UNITS + 1
+            units += digits
+        else:
+            stack.extend(item.args)
+        if units > MAX_ANSWER_UNITS:
+            raise LimitExceededError("max_answer_size", "The answer is too large.")
+
+
+def _text(value: Any) -> str:
+    _check_size(value)
+    if isinstance(value, MatrixBase):
+        return "[" + ", ".join("[" + ", ".join(map(str, row)) + "]" for row in value.tolist()) + "]"
+    return str(value)
+
+
+def _latex(value: Any) -> str:
+    _check_size(value)
+    return latex(value)
+
+
+def _json(items: Iterable[Any]) -> str:
+    return json.dumps(list(items), ensure_ascii=False)
+
+
+def _approximation(value: Any) -> Output:
+    """15 significant digits for an exact, finite constant that is not an integer."""
+    if not isinstance(value, Expr) or value.free_symbols or value.is_Integer or value.has(Float, oo, -oo, zoo, nan):
+        return {}
+    number = N(value, 15)
+    return {"approx": _text(number)} if number.is_number and not number.has(Integral) else {}
+
+
+def _result(operation: str, status: str, value: Any, **extra: str) -> Output:
+    return {"operation": operation, "status": status, "answer": _text(value), "answer_latex": _latex(value), **extra}
+
+
+def _message(operation: str, status: str, answer: str, **extra: str) -> Output:
+    """A result without a mathematical value (no solution, does not exist, ...)."""
+    return {"operation": operation, "status": status, "answer": answer, "answer_latex": f"\\text{{{answer}}}", **extra}
+
+
+def _names(variables: Iterable[Symbol]) -> str:
+    return ", ".join(str(v) for v in variables)
+
+
+# ---------------------------------------------------------------------------
+# Expressions and equations
+# ---------------------------------------------------------------------------
+
+
+def _domain(restrictions: Restrictions) -> Output:
+    texts = dict.fromkeys(str(item) for item in restrictions if item.base.free_symbols)
+    return {"domain_restrictions": _json(texts)} if texts else {}
+
+
+def _expression(expr: Expr, restrictions: Restrictions) -> Output:
+    value = simplify(expr)
+    if value.has(nan, zoo):
+        raise UndefinedExpressionError("The expression is undefined.")
+    return _result("simplify", "solved", value, **_approximation(value), **_domain(restrictions))
+
+
+def _bare_equation(lhs: Expr, rhs: Expr, restrictions: Restrictions) -> Output:
+    variables = sorted(lhs.free_symbols | rhs.free_symbols, key=str)
+    if len(variables) > 1:
+        raise AmbiguousNotationError("Several variables; say which one to solve for")
+    if variables:
+        return _equations(((lhs, rhs),), tuple(variables), restrictions)
+    holds = simplify(lhs - rhs).equals(0)
+    if holds is None:
+        raise UnsupportedProblemError("The equality could not be decided")
+    return _message("equality_check", str(holds).lower(), str(holds).lower(), **_domain(restrictions))
+
+
+def _equations(
+    equations: tuple[tuple[Expr, Expr], ...], variables: tuple[Symbol, ...], restrictions: Restrictions
+) -> Output:
+    single = len(equations) == 1 and len(variables) == 1
+    operation = "solve" if single else "solve_system"
+    found: Solutions = (
+        solve_equation(*equations[0], variables[0], restrictions) if single
+        else solve_system(equations, variables, restrictions)
+    )
+    info = {"variables": _names(variables), **_domain(restrictions)}
+    if found.identity:
+        both = "both sides are" if single else "all sides are"
+        return _message(operation, "identity", f"true wherever {both} defined", **info)
+    info["solutions_complete"] = "true" if found.complete else "not_guaranteed"
+    if found.conditions:
+        info["conditions"] = _json(found.conditions)
+    if not found.items:
+        # Nothing is left. That is a proof only if the candidates were all solutions there could be.
+        proven = found.complete and not found.conditions
+        info["solutions_complete"] = "true" if proven else "not_guaranteed"
+        status = "no_solution" if proven else "no_solution_found"
+        return _message(operation, status, status.replace("_", " "), solutions="[]", **info)
+
+    solutions = [[(v, item[v]) for v in variables if v in item] for item in found.items]
+    free = any(len(s) < len(variables) or any(e.has(Symbol) and e.free_symbols & set(variables) for _, e in s)
+               for s in solutions)
+    if single:
+        listed: list[Any] = [_text(s[0][1]) for s in solutions]
+        approximations = [_approximation(s[0][1]).get("approx") for s in solutions]
+        if any(approximations):  # null: already an integer, or not a constant
+            info["approximations"] = _json(approximations)
+    else:
+        listed = [{str(v): _text(e) for v, e in s} for s in solutions]
+    return {
+        "operation": operation, "status": "parametric" if free else "solved",
+        "answer": "; ".join(", ".join(f"{v} = {_text(e)}" for v, e in s) for s in solutions),
+        "answer_latex": r";\quad ".join(r",\; ".join(f"{_latex(v)} = {_latex(e)}" for v, e in s) for s in solutions),
+        "solutions": _json(listed), **info,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Calculus
+# ---------------------------------------------------------------------------
+
+
+def _derivative(command: SafeCommand) -> Output:
+    sequence = command.variables * command.order
+    value = simplify(safe_real_diff(command.expression, *sequence))
+    if value.has(nan, zoo):
+        raise UndefinedExpressionError("The derivative is undefined.")
+    operation = "partial_derivative" if command.operation == "partial" else "derivative"
+    info = {"variables": _names(sequence)}
+    if command.expression.has(Abs):  # safe_real_diff: |x| of real numbers has the derivative sign(x)
+        info["conditions"] = _json([f"{_names(sorted(command.expression.free_symbols, key=str))} real"])
+    return _result(operation, "solved", value, **info)
+
+
+def _numeric_integral(integral: Integral) -> Output:
+    """mpmath quadrature through ``evalf``, given only if two precisions agree."""
+    if integral.free_symbols or len(integral.limits) != 1 or len(integral.limits[0]) != 3:
+        return {}
+    low, high = N(integral, 15), N(integral, 30)
+    if low.has(Integral, nan, oo, -oo, zoo) or high.has(Integral, nan, oo, -oo, zoo):
+        return {}
+    if not abs(low - high) <= abs(high) * Float("1e-10"):
+        return {}
+    return {"approx": _text(low)}
+
+
+def _integral_output(operation: str, result: IntegralResult, **extra: str) -> Output:
+    if result.conditions:
+        extra["conditions"] = _json(result.conditions)
+    if result.status == "undefined":
+        return _message(operation, "undefined", "the integral does not converge", **extra)
+    if result.status == "no_closed_form" and isinstance(result.value, Integral):
+        extra.update(_numeric_integral(result.value))
+    elif result.status == "solved":
+        extra.update(_approximation(result.value))
+    return _result(operation, result.status, result.value, **extra)
+
+
+def _integral(command: SafeCommand) -> Output:
+    (variable,) = command.variables
+    if command.bounds is None:
+        result = indefinite(command.expression, command.variables)
+        return _integral_output("indefinite_integral", result, variables=str(variable), constant_omitted="true")
+    result = definite(command.expression, [(variable, *command.bounds)])
+    return _integral_output("definite_integral", result, variables=str(variable))
+
+
+def _multiple_integral(command: SafeCommand) -> Output:
+    """Integrate in exactly the order the parser fixed: ``variables[0]`` is the innermost."""
+    info = {"variables": _names(command.variables), "integration_order": "innermost_first"}
+    if not command.multi_bounds:
+        result = indefinite(command.expression, command.variables)
+        return _integral_output("multiple_integral", result, constant_omitted="true", **info)
+    limits = [(v, *bounds) for v, bounds in zip(command.variables, command.multi_bounds, strict=True)]
+    return _integral_output("definite_multiple_integral", definite(command.expression, limits), **info)
+
+
+def _limit(command: SafeCommand) -> Output:
+    (variable,) = command.variables
+    problem = SimpleNamespace(
+        lhs=command.expression, target_var=variable, limit_point=command.point, limit_dir=command.direction
+    )
+    result = _solve_limit(problem, SimpleNamespace(label="limit"))
+    sides = [side for side in (result.extra["left"], result.extra["right"]) if side is not None]
+    if any(value.has(Limit) for value in [*sides, *([result.answer] if result.answer is not None else [])]):
+        raise UnsupportedProblemError("The limit could not be evaluated")
+    info = {"variables": str(variable), "direction": command.direction}
+    if not result.extra["exists"]:
+        for name in ("left", "right"):
+            if result.extra[name] is not None:
+                info[name] = _text(result.extra[name])
+        return _message("limit", "does_not_exist", "the limit does not exist", **info)
+    status = "infinite" if result.answer.has(oo, -oo) else "solved"
+    return _result("limit", status, result.answer, **_approximation(result.answer), **info)
+
+
+def _ode(ode: SafeODE) -> Output:
+    equation = Eq(ode.lhs, ode.rhs)
+    if not isinstance(equation, Eq):  # collapsed to true/false: nothing to solve
+        raise UnsupportedProblemError("Not a differential equation")
+    conditions = {}
+    for condition in ode.initial_conditions:
+        unknown = ode.function if condition.order == 0 else Derivative(ode.function, (ode.variable, condition.order))
+        conditions[unknown.subs(ode.variable, condition.point)] = condition.value
+    try:
+        found = dsolve(equation, ode.function, ics=conditions or None)
+    except ValueError as exc:  # SymPy's way to say "no method" or "conditions cannot be met"
+        raise UnsupportedProblemError("No method for this ODE") from exc
+    solutions = [Eq(s.lhs, simplify(s.rhs)) for s in (found if isinstance(found, list) else [found])]
+    if not solutions or any(not isinstance(s, Eq) or s.has(Order, nan, zoo) for s in solutions):
+        raise UnsupportedProblemError("No exact solution")
+    return {
+        "operation": "ode",
+        "status": "no_closed_form" if any(s.has(Integral) for s in solutions) else "solved",
+        "answer": "; ".join(f"{_text(s.lhs)} = {_text(s.rhs)}" for s in solutions),
+        "answer_latex": r",\; ".join(_latex(s) for s in solutions),
+        "solutions": _json(f"{_text(s.lhs)} = {_text(s.rhs)}" for s in solutions),
+        "solutions_complete": "not_guaranteed",
+        "variables": str(ode.variable), "order": str(ode.order),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Matrices
+# ---------------------------------------------------------------------------
+
+
+def _matrix(command: SafeMatrixCommand) -> Output:
+    op, matrix = command.operation, Matrix(command.matrix)
+    operation = f"matrix_{op}"
+    if op == "inv" and simplify(matrix.det()) == 0:
+        return _message(operation, "does_not_exist", "the matrix is singular and has no inverse")
+    rhs = None if command.rhs is None else (str(command.variable), Matrix(command.rhs))
+    data = solve_matrix_problem(SimpleNamespace(lhs=matrix, matrix_op=op, matrix_rhs=rhs), SimpleNamespace())
+    answer = data["answer"]
+
+    if op == "eigenvalues":
+        pairs = list(answer.items())
+        return {
+            "operation": operation, "status": "solved",
+            "answer": "; ".join(f"{_text(v)} (multiplicity {m})" for v, m in pairs),
+            "answer_latex": r",\; ".join(rf"\lambda = {_latex(v)}" for v, _ in pairs),
+            "solutions": _json({"value": _text(v), "multiplicity": int(m)} for v, m in pairs),
+            "characteristic_polynomial": _text(data["charpoly"]),
+        }
+    if op == "eigenvectors":
+        return {
+            "operation": operation, "status": "solved",
+            "answer": "; ".join(f"{_text(v)}: " + ", ".join(_text(x) for x in xs) for v, _, xs in answer),
+            "answer_latex": r";\quad ".join(
+                rf"\lambda = {_latex(v)}:\; " + r",\; ".join(_latex(x) for x in xs) for v, _, xs in answer
+            ),
+            "solutions": _json(
+                {"value": _text(v), "multiplicity": int(m), "vectors": [_text(x) for x in xs]} for v, m, xs in answer
+            ),
+        }
+    if op == "solve_linear":
+        unknowns = _names(data["unknowns"])
+        if answer is None:
+            return _message(operation, "no_solution", "no solution", variables=unknowns)
+        status = "parametric" if answer.free_symbols & set(data["unknowns"]) else "solved"
+        return _result(operation, status, answer, variables=unknowns)
+    if op == "rank":
+        return {"operation": operation, "status": "solved", "answer": str(answer), "answer_latex": str(answer)}
+    extra = {}
+    if op == "rref":
+        extra["pivot_columns"] = _json(int(p) + 1 for p in data["pivots"])
+    if op == "inspect":
+        summary = data["summary"]
+        extra = {"rank": str(summary["rank"]), "shape": f"{matrix.rows}x{matrix.cols}"}
+        extra.update({key: _text(summary[key]) for key in ("det", "trace", "inverse") if key in summary})
+    if isinstance(answer, Expr):
+        extra.update(_approximation(answer))
+    return _result(operation, "solved", answer, **extra)
+
+
+# ---------------------------------------------------------------------------
+# Entry points
+# ---------------------------------------------------------------------------
+
+_COMMAND_HANDLERS: MappingProxyType[str, Callable[[SafeCommand], Output]] = MappingProxyType({
+    "solve": lambda command: _equations(command.equations, command.variables, command.restrictions),
+    "integrate": _integral,
+    "multi_integrate": _multiple_integral,
+    "diff": _derivative,
+    "partial": _derivative,
+    "limit": _limit,
+    "ode": lambda command: _ode(command.ode),
+})
+_KIND_HANDLERS: MappingProxyType[str, Callable[[Any], Output]] = MappingProxyType({
+    "command": lambda command: _COMMAND_HANDLERS[command.operation](command),
+    "ode": _ode,
+    "matrix": _matrix,
+})
+
+
+def _solve(kind: str, value: Any, source: str) -> Output:
+    """``source``: the text the parser read, for the domain restrictions of plain expressions."""
+    try:
+        if kind == "expression":
+            return _expression(value, parse_domain_restrictions(source))
+        if kind == "equation":
+            return _bare_equation(*value, parse_domain_restrictions(source))
+        return _KIND_HANDLERS[kind](value)
+    except (NotImplementedError, BasePolynomialError, MatrixError) as exc:  # SymPy has no method
+        raise UnsupportedProblemError("No method for this problem") from exc
+
+
+def _bounded(output: Output) -> Output:
+    if sum(len(key) + len(value) for key, value in output.items()) > MAX_OUTPUT_CHARS:
+        raise LimitExceededError("max_answer_size", "The answer is too large.")
+    return output
+
+
+def solve_text(text: str) -> Output:
+    """Solve one typed problem. The route depends on the notation only; parsers are never retried."""
+    stripped = text.strip(" \t")
+    if _UNSUPPORTED_RE.match(stripped):
+        raise UnsupportedProblemError("This command is not supported yet")
+    if looks_like_matrix_input(text):
+        output = _solve("matrix", parse_safe_matrix_command(text), text)
+    elif looks_like_command(text):
+        output = _solve("command", parse_safe_command(text), text)
+    elif "=" in text:
+        output = _solve("equation", parse_safe_equation(text), text)
+    else:
+        word = _SIMPLIFY_RE.match(stripped)
+        source = stripped[word.end():] if word else text
+        output = _solve("expression", parse_safe_expression(source), source)
+    return _bounded(output)
+
+
+def solve_latex(text: str) -> Output:
+    """Solve one LaTeX problem; ``interpreted`` shows how it was read (useful to check OCR)."""
+    parsed = parse_safe_latex(text)
+    output = _solve(parsed.kind, parsed.value, parsed.translated)
+    return _bounded({**output, "interpreted": parsed.translated})

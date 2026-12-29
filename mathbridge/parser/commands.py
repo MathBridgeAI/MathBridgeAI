@@ -22,12 +22,18 @@ Standalone: the application does not use this module yet (Task 02B-2, steps 1 an
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from sympy import Expr, Symbol, oo
 
-from mathbridge.parser.builder import check_expression_statically, parse_safe_equation, parse_safe_expression
+from mathbridge.parser.builder import (
+    DomainRestriction,
+    check_expression_statically,
+    parse_domain_restrictions,
+    parse_safe_equation,
+    parse_safe_expression,
+)
 from mathbridge.parser.limits import (
     DEFAULT_LIMITS,
     LimitExceededError,
@@ -112,6 +118,9 @@ class SafeCommand:
     direction: str | None = None  # limit direction: "+-", "+" or "-"
     ode: SafeODE | None = None  # ode only
     multi_bounds: tuple[tuple[Expr, Expr], ...] = ()  # definite multi_integrate only: (lower, upper) per variable
+    # solve only: where the equations as written are undefined; SymPy may already have cancelled the
+    # terms (x*y/y = 2 becomes x = 2). Metadata: not part of equality.
+    restrictions: tuple[DomainRestriction, ...] = field(default=(), compare=False, repr=False)
     # multi_integrate: `variables` in integration order, innermost integral first
     # ("double integrate f dx dy" -> (x, y): integrate over x, then over y).
     # multi_bounds[i] belongs to variables[i]; empty for an indefinite integral.
@@ -347,7 +356,8 @@ def _solve(body: str, limits: ParserLimits) -> SafeCommand:
                 f"{len(equations)} equations but {len(present)} variables; say which to solve for, e.g. 'for x, y'"
             )
         variables = tuple(present)
-    return SafeCommand("solve", equations=equations, variables=variables)
+    restrictions = tuple(dict.fromkeys(r for t in texts for r in parse_domain_restrictions(t, limits)))
+    return SafeCommand("solve", equations=equations, variables=variables, restrictions=restrictions)
 
 
 _AND_RE = re.compile(r"(?<![A-Za-z0-9_.])and(?![A-Za-z0-9_])", re.IGNORECASE)
@@ -821,6 +831,20 @@ _HANDLERS = MappingProxyType({
     "solve": _solve, "integrate": _integrate, "diff": _differentiate, "partial": _partial,
     "limit": _limit, "ode": _ode,
 })
+
+
+def looks_like_command(text: str) -> bool:
+    """True when the input should go to the command parser: a command word, Leibniz notation, a
+    leading ∂ or a bare ODE. Structure only; the same tests as in ``parse_safe_command``."""
+    if not isinstance(text, str):
+        return False
+    stripped = str.__str__(text).strip(" \t")
+    return (
+        _COMMAND_RE.match(stripped) is not None
+        or _LEIBNIZ_START_RE.match(stripped) is not None
+        or stripped.startswith("∂")
+        or looks_like_ode(stripped)
+    )
 
 
 def parse_safe_command(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> SafeCommand:
