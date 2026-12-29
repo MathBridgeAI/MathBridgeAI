@@ -1,11 +1,14 @@
 """Solve matrix and linear-algebra operations using SymPy."""
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 from sympy import Matrix, Symbol, linsolve, simplify
 
-from mathbridge.classifier.problem_classifier import ProblemClassification
-from mathbridge.parser.expression_parser import ParsedProblem
+if TYPE_CHECKING:  # annotations only: the isolated solver jobs must not load the legacy parser
+    from mathbridge.classifier.problem_classifier import ProblemClassification
+    from mathbridge.parser.expression_parser import ParsedProblem
 
 
 def _require_square(mat: Matrix, op_label: str) -> None:

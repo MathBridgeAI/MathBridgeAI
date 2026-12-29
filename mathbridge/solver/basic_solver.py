@@ -1,13 +1,16 @@
 """Solve basic expressions, squares, and algebraic equations using SymPy."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sympy import Abs, Add, Derivative, Eq, FiniteSet, Integral, Mul, N, Pow, S, Symbol, checkodesol, classify_ode, diff, dsolve, exp, expand, factor, integrate, lambdify, limit, oo, series, simplify, solve, solveset
 from sympy.calculus.util import AccumBounds
 
-from mathbridge.classifier.problem_classifier import ProblemClassification
-from mathbridge.parser.expression_parser import ParsedProblem
+if TYPE_CHECKING:  # annotations only: the isolated solver jobs must not load the legacy parser
+    from mathbridge.classifier.problem_classifier import ProblemClassification
+    from mathbridge.parser.expression_parser import ParsedProblem
 
 
 @dataclass(frozen=True)

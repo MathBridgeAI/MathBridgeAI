@@ -15,6 +15,7 @@ unsafe parser in expression_parser.py / matrix_parser.py until Task 02B-2/02B-3.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from types import MappingProxyType
 
 from sympy import (
@@ -232,3 +233,80 @@ def parse_safe_equation(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> tup
     check_constant_sizes(lhs_node, limits)
     check_constant_sizes(rhs_node, limits)
     return build(lhs_node, limits), build(rhs_node, limits)
+
+
+# ---------------------------------------------------------------------------
+# Domain restrictions (SymPy cancels x*y/y to x while building; the syntax tree still knows)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class DomainRestriction:
+    """``base != 0``; with an ``exponent`` (from ``base^exponent``) a zero base is also fine when
+    the exponent has a positive real part."""
+
+    base: Expr
+    exponent: Expr | None = None
+
+    def __str__(self) -> str:
+        return f"{self.base} != 0" + ("" if self.exponent is None else f" or re({self.exponent}) > 0")
+
+
+# f(u) is undefined where one of these expressions of u is zero.
+_FUNCTION_ZEROS = MappingProxyType({
+    log: lambda u: (u,), tan: lambda u: (cos(u),), sec: lambda u: (cos(u),),
+    cot: lambda u: (sin(u),), csc: lambda u: (sin(u),),
+    tanh: lambda u: (cosh(u),), sech: lambda u: (cosh(u),),
+    coth: lambda u: (sinh(u),), csch: lambda u: (sinh(u),),
+    asec: lambda u: (u,), acsc: lambda u: (u,),
+    atan: lambda u: (1 + u**2,), acot: lambda u: (1 + u**2,),
+    atanh: lambda u: (1 - u**2,), acoth: lambda u: (1 - u**2,),
+})
+
+
+def _restrictions(node: g.Node, limits: ParserLimits) -> tuple[DomainRestriction, ...]:
+    found: dict[DomainRestriction, None] = {}  # ordered set
+
+    def require(base: Expr, exponent: Expr | None = None) -> None:
+        if not (base.is_number and base.is_zero is False):
+            found[DomainRestriction(base, exponent)] = None
+
+    stack = [node]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, g.Negate):
+            stack.append(item.operand)
+        elif isinstance(item, g.Sum):
+            stack.extend((item.first, *(term for _, term in item.rest)))
+        elif isinstance(item, g.Product):
+            stack.extend((item.first, *(factor for _, factor, _ in item.rest)))
+            for operator, factor, _ in item.rest:
+                if operator == "/":
+                    require(build(factor, limits))
+        elif isinstance(item, g.Power):
+            stack.extend((item.base, item.exponent))
+            exponent = build(item.exponent, limits)
+            if not (exponent.is_number and exponent.is_nonnegative):
+                require(build(item.base, limits), None if exponent.is_negative else exponent)
+        elif isinstance(item, g.Factorial):
+            stack.append(item.operand)
+            require(1 / factorial(build(item.operand, limits)))
+        elif isinstance(item, g.Call):
+            stack.extend(item.args)
+            arguments = [build(argument, limits) for argument in item.args]
+            for base in _FUNCTION_ZEROS.get(FUNCTIONS[item.name], lambda u: ())(arguments[0]):
+                require(base)
+            if FUNCTIONS[item.name] is log and len(arguments) == 2:  # log(x, b) = log(x)/log(b)
+                require(arguments[1])
+                require(arguments[1] - 1)
+    return tuple(found)
+
+
+def parse_domain_restrictions(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> tuple[DomainRestriction, ...]:
+    """Where an expression or equation, *as written*, is undefined (before SymPy cancels anything).
+
+    Same grammar and limits as ``parse_safe_expression`` / ``parse_safe_equation``."""
+    nodes = g.parse_equation_ast(text, limits) if "=" in text else (g.parse_expression_ast(text, limits),)
+    for node in nodes:
+        check_constant_sizes(node, limits)
+    return tuple(dict.fromkeys(item for node in nodes for item in _restrictions(node, limits)))
