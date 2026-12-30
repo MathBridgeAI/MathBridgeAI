@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="860" viewBox="0 0 1200 860" role="img" aria-labelledby="t d">
 <title id="t">Target architecture for V1.0</title>
-<desc id="d">Planned inputs on any device: mathematical keyboard, handwriting with finger or stylus, notebook camera, image upload. Planned recognition with editable confirmation. Existing safe parser, isolated solver and verification. Planned structured reasoning, API, browser workspace and native apps.</desc>
+<desc id="d">Planned inputs on any device: mathematical keyboard, handwriting with finger or stylus, notebook camera, image upload. Planned recognition with editable confirmation. Existing safe parser, isolated solver, verification and structured reasoning. Planned API, browser workspace and native apps.</desc>
 <rect x="0.8" y="0.8" width="1198.5" height="858.5" rx="18" fill="#0B1220" stroke="#27364F" stroke-width="1.5"/>
 <g font-family="Inter,'SF Pro Display','Segoe UI','Helvetica Neue',Arial,sans-serif">
 <text x="40" y="56" font-size="26" fill="#F3F6FB" font-weight="700">Target architecture for V1.0</text>
@@ -24,7 +24,7 @@
 <path d="M301.5 566 L322.5 566" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/><path d="M315.5 561 L322.5 566 L315.5 571" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="615" y="514" width="257.5" height="104" rx="10" fill="#111C30" stroke="#0D9488" stroke-width="2"/><text x="743.8" y="572.5" font-size="18" fill="#F3F6FB" text-anchor="middle" font-weight="600">Verification</text>
 <path d="M589 566 L610 566" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/><path d="M603 561 L610 566 L603 571" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/>
-<rect x="902.5" y="514" width="257.5" height="104" rx="10" fill="#0B1220" stroke="#6B7D97" stroke-width="2" stroke-dasharray="6 5"/><text x="1031.2" y="552" font-size="18" fill="#F3F6FB" text-anchor="middle" font-weight="600">Structured reasoning</text><text x="1031.2" y="573.5" font-size="15.5" fill="#A3B2C8" text-anchor="middle">steps that can</text><text x="1031.2" y="594" font-size="15.5" fill="#A3B2C8" text-anchor="middle">be checked</text>
+<rect x="902.5" y="514" width="257.5" height="104" rx="10" fill="#111C30" stroke="#0D9488" stroke-width="2"/><text x="1031.2" y="572.5" font-size="18" fill="#F3F6FB" text-anchor="middle" font-weight="600">Structured reasoning</text>
 <path d="M876.5 566 L897.5 566" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/><path d="M890.5 561 L897.5 566 L890.5 571" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M1031.2 621 L1031.2 644 L216.7 644 L216.7 686" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/><path d="M211.7 679 L216.7 686 L221.7 679" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="234.7" y="674" font-size="16" fill="#8AB8FF" font-weight="600">Delivery</text>

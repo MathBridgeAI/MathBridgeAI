@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="480" height="1602" viewBox="0 0 480 1602" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="1700" viewBox="0 0 480 1700" role="img" aria-labelledby="t d">
 <style>@media (prefers-color-scheme:light){[fill="#0B1220"]{fill:#F6F8FC}[fill="#111C30"]{fill:#FFFFFF}[stroke="#27364F"]{stroke:#CFD9E6}[fill="#F3F6FB"]{fill:#0E1A2B}[fill="#A3B2C8"]{fill:#4B5C73}[stroke="#3B82F6"]{stroke:#2563EB}[fill="#8AB8FF"]{fill:#1D4ED8}[stroke="#0D9488"]{stroke:#008A7A}[stroke="#6B7D97"]{stroke:#7A8AA0}}</style>
 <title id="t">What runs today</title>
-<desc id="d">Current application: typed command, legacy parser based on parse_expr, classifier, SymPy solver, step generator, legacy verifier, answer. The solver also feeds Matplotlib graphs. Image clean-up and the LaTeX translator are library modules outside the command loop. The safe parser, isolated solver and new verification are built but not connected to the application.</desc>
-<rect x="0.8" y="0.8" width="478.5" height="1600.5" rx="18" fill="#0B1220" stroke="#27364F" stroke-width="1.5"/>
+<desc id="d">Current application: typed command, legacy parser based on parse_expr, classifier, SymPy solver, step generator, legacy verifier, answer. The solver also feeds Matplotlib graphs. Image clean-up and the LaTeX translator are library modules outside the command loop. The safe parser, isolated solver, verification and structured reasoning are built but not connected to the application.</desc>
+<rect x="0.8" y="0.8" width="478.5" height="1698.5" rx="18" fill="#0B1220" stroke="#27364F" stroke-width="1.5"/>
 <g font-family="Inter,'SF Pro Display','Segoe UI','Helvetica Neue',Arial,sans-serif">
 <text x="28" y="50" font-size="25" fill="#F3F6FB" font-weight="700">What runs today</text>
 <rect x="28" y="73" width="20" height="14" rx="4" fill="#111C30" stroke="#3B82F6" stroke-width="2"/><text x="58" y="86" font-size="17" fill="#A3B2C8">existing application code</text><rect x="28" y="101" width="20" height="14" rx="4" fill="#111C30" stroke="#0D9488" stroke-width="2"/><text x="58" y="114" font-size="17" fill="#A3B2C8">new engine, not connected to the application yet</text>
@@ -30,9 +30,11 @@
 <path d="M240 1297 L240 1314" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/><path d="M235 1307 L240 1314 L245 1307" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="28" y="1318" width="424" height="74" rx="10" fill="#111C30" stroke="#0D9488" stroke-width="2"/><text x="240" y="1351.2" font-size="20" fill="#F3F6FB" text-anchor="middle" font-weight="600">Verification</text><text x="240" y="1374.2" font-size="17" fill="#A3B2C8" text-anchor="middle">exact checks</text>
 <path d="M240 1395 L240 1412" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/><path d="M235 1405 L240 1412 L245 1405" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/>
-<rect x="28" y="1416" width="424" height="74" rx="10" fill="#111C30" stroke="#0D9488" stroke-width="2"/><text x="240" y="1449.2" font-size="20" fill="#F3F6FB" text-anchor="middle" font-weight="600">Bounded result</text><text x="240" y="1472.2" font-size="17" fill="#A3B2C8" text-anchor="middle">text fields and verdict</text>
-<text x="28" y="1522" font-size="17" fill="#A3B2C8">Moving the application to the new engine is the</text>
-<text x="28" y="1546" font-size="17" fill="#A3B2C8">next integration step. Until then it is not</text>
-<text x="28" y="1570" font-size="17" fill="#A3B2C8">protected by it.</text>
+<rect x="28" y="1416" width="424" height="74" rx="10" fill="#111C30" stroke="#0D9488" stroke-width="2"/><text x="240" y="1449.2" font-size="20" fill="#F3F6FB" text-anchor="middle" font-weight="600">Reasoning</text><text x="240" y="1472.2" font-size="17" fill="#A3B2C8" text-anchor="middle">certified steps</text>
+<path d="M240 1493 L240 1510" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/><path d="M235 1503 L240 1510 L245 1503" fill="none" stroke="#6B7D97" stroke-width="2" stroke-opacity="1.0" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="28" y="1514" width="424" height="74" rx="10" fill="#111C30" stroke="#0D9488" stroke-width="2"/><text x="240" y="1547.2" font-size="20" fill="#F3F6FB" text-anchor="middle" font-weight="600">Bounded result</text><text x="240" y="1570.2" font-size="17" fill="#A3B2C8" text-anchor="middle">text and verdict</text>
+<text x="28" y="1620" font-size="17" fill="#A3B2C8">Moving the application to the new engine is the</text>
+<text x="28" y="1644" font-size="17" fill="#A3B2C8">next integration step. Until then it is not</text>
+<text x="28" y="1668" font-size="17" fill="#A3B2C8">protected by it.</text>
 </g>
 </svg>

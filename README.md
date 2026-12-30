@@ -18,7 +18,7 @@ and accepts typed commands, with a translator for LaTeX.
 
 Its direction is **verified mathematical intelligence**. A new engine, built next to the application, parses input
 without executing it, solves each problem in its own process and checks the answer with a separate exact method. When a check
-cannot decide, the result says so. The long-term aim is dependable mathematical reasoning for scientific computing and
+cannot decide, the result says so. It can also explain a verified answer in steps that are certified one by one. The long-term aim is dependable mathematical reasoning for scientific computing and
 engineering mathematics, on any device.
 
 ## At a glance
@@ -26,7 +26,7 @@ engineering mathematics, on any device.
 | Part | Status |
 | :--- | :--- |
 | **Application** | **Working.** A terminal program that solves, explains, checks and plots. |
-| **New engine** | **Built, not connected to the application.** Safe parser, isolated solver and exact verification, callable from Python. |
+| **New engine** | **Built, not connected to the application.** Safe parser, isolated solver, exact verification and structured reasoning, callable from Python. |
 | **Handwriting** | **Partly built.** Image clean-up and LaTeX translation exist. There is no recognition model. |
 | **API, browser and mobile apps** | **Planned.** Nothing is deployed. |
 
@@ -37,8 +37,8 @@ engineering mathematics, on any device.
 ## Quick start
 
 ```bash
-git clone https://github.com/jaivardhansingh0502/MathBridge.git
-cd MathBridge
+git clone https://github.com/MathBridgeAI/MathBridgeAI.git
+cd MathBridgeAI
 python3 -m venv .venv && source .venv/bin/activate    # Windows: see below
 pip install -r requirements.txt
 python -m mathbridge.main                             # MathBridge > integrate x*cos(x)
@@ -65,6 +65,15 @@ ok | x*sin(x) + cos(x)
 verified
 ```
 
+`run_job` accepts four jobs:
+
+| Job | Input | Result |
+| :--- | :--- | :--- |
+| `solve_text` | typed mathematics | answer, conditions, domain restrictions and verdict |
+| `solve_latex` | LaTeX | the same, and how the LaTeX was read |
+| `explain_text` | typed mathematics | the same as `solve_text`, plus [structured reasoning](#structured-reasoning) |
+| `explain_latex` | LaTeX | the same as `solve_latex`, plus structured reasoning |
+
 <details>
 <summary><b>Windows (PowerShell)</b>, tests and environment variables</summary>
 
@@ -74,8 +83,8 @@ The Windows commands apply to the application. They were not retested for this v
 macOS or Linux.
 
 ```powershell
-git clone https://github.com/jaivardhansingh0502/MathBridge.git
-cd MathBridge
+git clone https://github.com/MathBridgeAI/MathBridgeAI.git
+cd MathBridgeAI
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -105,12 +114,15 @@ To keep generated plots out of the working tree while testing:
 <picture>
 <source media="(max-width: 600px)" srcset="docs/assets/engineering-dashboard-mobile.svg">
 <source media="(prefers-color-scheme: light)" srcset="docs/assets/engineering-dashboard-light.svg">
-<img src="docs/assets/engineering-dashboard.svg" width="100%" alt="Engineering status, collected test cases on 30 December 2026. Original baseline: 2,812. Independently reviewed: 8,459, approved with no findings; the inventory consists of 2,812 application, 4,498 safe parser and 1,149 isolated execution and verification tests. Exact checks exist for equations and systems, matrix operations, antiderivatives and ODE solutions, not yet for derivatives, definite integrals and limits. On macOS the application and parser tests passed, and 1,135 execution tests passed with 14 skipped. On hardened Linux ARM64 all 1,149 execution tests passed.">
+<img src="docs/assets/engineering-dashboard.svg" width="100%" alt="Engineering status, collected test cases on 31 December 2026. Original baseline: 2,812. Independently reviewed: 8,965, approved with no remaining findings; the inventory consists of 2,812 application, 4,503 safe parser and 1,650 execution, verification and reasoning tests, 6,153 more than the baseline, a growth of 218.8%. Exact checks exist for equations and systems, matrix operations, antiderivatives, definite integrals, limits and ODE solutions, not yet for derivatives. On macOS the application and parser tests passed, and 1,636 execution tests passed with 14 skipped. On hardened Linux ARM64 all 1,650 execution tests passed.">
 </picture>
 
-- **Reviewed:** an independent review approved the inventory of 8,459 tests and the mathematical changes behind it, with
-  no findings.
-- **Skipped on macOS:** 14 Linux-only checks. They passed in the hardened Linux container.
+- **Inventory:** 8,965 tests, 6,153 more than the original 2,812 (growth of 218.8%).
+- **macOS:** 8,951 passed and 14 were skipped. The skipped ones need Linux.
+- **Hardened Linux ARM64:** all 1,650 execution, verification and reasoning tests passed, none skipped. The complete
+  repository was not run there.
+- **Reviewed:** an independent review by a separate AI model (Gemini) approved the latest engine changes, with no
+  remaining findings. The planned [full audit](#mission-may-2027) is still to come.
 
 Test counts describe the size of the regression suite. They are not a measure of mathematical accuracy or code
 coverage. No CI pipeline, coverage report or performance benchmark is published yet.
@@ -128,20 +140,21 @@ coverage. No CI pipeline, coverage report or performance benchmark is published 
 | Linear and nonlinear systems | `xy = 6, x + y = 6` | ● | ● | ● |
 | Differentiation, partial derivatives | `diff x^3 * sin(x)` · `partial x^3*y^2 wrt x, y` | ● | ● | ○ |
 | Indefinite integrals, single and multiple | `integrate x*cos(x) dx` · `double integrate x*y dx dy` | ● | ● | ● |
-| Definite integrals, single and multiple | `integrate sin(x) from 0 to pi` | ● | ◐ <sup>1</sup> | ○ |
-| Limits | `limit sin(x)/x as x -> 0` | ● | ● | ○ |
+| Definite integrals, single and multiple | `integrate sin(x) from 0 to pi` | ● | ◐ <sup>1</sup> | ● |
+| Limits | `limit sin(x)/x as x -> 0` | ● | ● | ● |
 | Ordinary differential equations | `y'' + y = 0, y(0) = 1, y'(0) = 0` | ● | ◐ <sup>2</sup> | ● |
 | Matrices and linear algebra | `det [[1, 2], [3, 4]]` · `eigenvalues [[2, 1], [1, 2]]` | ● | ◐ <sup>3</sup> | ● |
 | Taylor and Maclaurin series | `taylor ln(x) around x = 1 order 4` | ● | ○ | ○ |
 | 2D and 3D graphs | `plot sin(x), cos(x)` · `plot3d sin(x)*cos(y)` | ● | ○ | — |
 | LaTeX input | `\frac{d}{dx} x^{3}` | ◐ <sup>4</sup> | ◐ <sup>5</sup> | — |
-| Step-by-step explanations | every solve command | ● | ○ | — |
+| Step-by-step explanations | every solve command | ● | ◐ <sup>6</sup> | ● |
 
 <sup>1</sup> Named bounds (`from x = 0 to 1`) work for multiple integrals, not for single ones.<br>
 <sup>2</sup> Single ODEs with initial conditions; not yet ODE systems, `dy/dx(0)` or the form `dy = x dx`.<br>
 <sup>3</sup> Not `A^-1` (use `inv`) or implicit products such as `2[[1]]`.<br>
 <sup>4</sup> Library function `latex_to_mathbridge`; not a command-line input mode.<br>
-<sup>5</sup> Includes `\iint` and repeated `\int`; not yet `\text`, `\pm`, inequalities or `cases`.
+<sup>5</sup> Includes `\iint` and repeated `\int`; not yet `\text`, `\pm`, inequalities or `cases`.<br>
+<sup>6</sup> With `explain_text` and `explain_latex`, for verified answers; not every method has a derivation yet.
 
 A filled circle under *Exact check* means that a check exists for this kind of answer. It can still be inconclusive
 for a particular problem. The application has its own verifier, which is partly numerical.
@@ -206,8 +219,18 @@ E = \begin{pmatrix}1&2\\2&4\end{pmatrix},\quad F = \begin{pmatrix}2&1\\1&2\end{p
 | $`\int x\cos x\,dx`$ | `integrate x*cos(x) dx` | `x*sin(x) + cos(x)` | verified |
 | $`\int e^{-x^2}\,dx`$ | `integrate exp(-x^2) dx` | `sqrt(pi)*erf(x)/2` | verified |
 | $`\iint xy\,dx\,dy`$ | `double integrate x*y dx dy` | `x**2*y**2/4` | verified |
-| $`\int_0^2\int_0^1 xy\,dx\,dy`$ | `double integrate x*y dx dy from 0 to 1, 0 to 2` | `1` | unsupported |
-| $`\int_0^1\int_0^{1-x}\int_0^{1-x-y} xyz\,dz\,dy\,dx`$ | `triple integrate x*y*z from z = 0 to 1 - x - y, y = 0 to 1 - x, x = 0 to 1` | `1/720` | unsupported |
+| $`\int_0^2\int_0^1 xy\,dx\,dy`$ | `double integrate x*y dx dy from 0 to 1, 0 to 2` | `1` | verified |
+| $`\int_0^1\int_0^{1-x}\int_0^{1-x-y} xyz\,dz\,dy\,dx`$ | `triple integrate x*y*z from z = 0 to 1 - x - y, y = 0 to 1 - x, x = 0 to 1` | `1/720` | verified |
+| $`\int_0^\infty e^{-x}\,dx`$ | `integrate exp(-x) dx from 0 to oo` | `1` | verified |
+| $`\int_{-1}^{1} \frac{1}{x}\,dx`$ | `integrate 1/x dx from -1 to 1` | `the integral does not converge` | verified |
+
+**Limits and derivatives**
+
+| Problem | Input | Answer returned | Check |
+| :--- | :--- | :--- | :--- |
+| $`\lim_{x \to 0} \frac{\sin x}{x}`$ | `limit sin(x)/x as x -> 0` | `1` | verified |
+| $`\lim_{x \to \infty} x\sin x`$ | `limit x*sin(x) as x -> oo` | `no reliable answer` | disproven, the solver's answer was withheld |
+| $`\frac{d}{dx} x^3`$ | `diff x^3` | `3*x**2` | unsupported |
 
 **Differential equations**
 
@@ -228,11 +251,12 @@ E = \begin{pmatrix}1&2\\2&4\end{pmatrix},\quad F = \begin{pmatrix}2&1\\1&2\end{p
 
 **How to read the check**
 
-- *verified*: substitution, differentiation or recomputation confirmed the answer exactly.
+- *verified*: substitution, differentiation, recomputation or a local expansion confirmed the answer exactly.
 - *complete*: a separate certificate also shows that no solution is missing.
 - *inconclusive*: the check could not decide. For $`y' = \sqrt{y}`$, $`y(0) = 0`$ the returned solution is not the only
   one, since $`y = 0`$ solves the problem too, and the engine does not claim otherwise.
-- *unsupported*: no check exists yet for this operation, so the answer comes from the solver alone.
+- *disproven*: the check showed that the answer was wrong. It is withheld.
+- *unsupported*: no check exists yet for this operation, for example derivatives. The answer comes from the solver alone.
 
 **A wrong answer is rejected.** The example below hands the verifier a correct antiderivative and one with a wrong
 sign. In a real job, a disproven answer is withheld and the status is `rejected`.
@@ -519,11 +543,11 @@ caption gives the command that produced the image.
 <picture>
 <source media="(max-width: 600px)" srcset="docs/assets/architecture-current-mobile.svg">
 <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-current-light.svg">
-<img src="docs/assets/architecture-current.svg" width="100%" alt="What runs today. The application takes a typed command through the legacy parser based on parse_expr, the classifier, the SymPy solver, the step generator and the verifier to an answer with text and PNG graphs. Image clean-up and the LaTeX translator are library modules outside the command loop. The new engine is a separate path, callable from Python: safe parser, isolated solver, verification, bounded result.">
+<img src="docs/assets/architecture-current.svg" width="100%" alt="What runs today. The application takes a typed command through the legacy parser based on parse_expr, the classifier, the SymPy solver, the step generator and the verifier to an answer with text and PNG graphs. Image clean-up and the LaTeX translator are library modules outside the command loop. The new engine is a separate path, callable from Python: safe parser, isolated solver, verification, reasoning, bounded result.">
 </picture>
 
-The new engine follows one path: **input → safe parser → isolated solver → mathematical verification → bounded
-result**. The application does not use it yet.
+The new engine follows one path: **input → safe parser → isolated solver → mathematical verification → (optional) structured
+reasoning → bounded result**. The application does not use it yet.
 
 <details>
 <summary><b>Implementation map: current application</b></summary>
@@ -542,15 +566,16 @@ result**. The application does not use it yet.
 </details>
 
 <details>
-<summary><b>Implementation map: isolated execution and verification</b></summary>
+<summary><b>Implementation map: execution, verification and reasoning</b></summary>
 
 | Concern | Module | Entry point |
 | :--- | :--- | :--- |
 | Supervision of worker processes | `execution/executor.py`, `execution/worker.py` | `run_job` |
 | Request and response format | `execution/protocol.py`, `execution/response_budget.py` | `ExecutionLimits`, `ExecutionResult` |
-| Fixed solver jobs | `execution/solver_jobs.py` and `solver_equations.py`, `solver_integrals.py`, `solver_matrices.py` | `solve_text`, `solve_latex` |
+| Fixed solver jobs | `execution/solver_jobs.py` and `solver_equations.py`, `solver_integrals.py`, `solver_matrices.py` | `solve_text`, `solve_latex`, `explain_text`, `explain_latex` |
 | Verdicts and their rules | `execution/verdict.py`, `execution/verification.py` | `Claim`, `Verdict`, `verify` |
-| Exact checks | `execution/equation_check.py`, `matrix_check.py`, `calculus_check.py` | one check per operation |
+| Exact checks | `execution/equation_check.py`, `matrix_check.py`, `calculus_check.py`, `integral_check.py`, `limit_check.py`, `expansion.py` | one check per operation |
+| Structured reasoning | `execution/reasoning.py`, `execution/derivation.py` | `Reasoning`, `explain` |
 | Exact zero test and conditions | `execution/exact_zero.py`, `execution/exact_check.py` | used by every check |
 
 </details>
@@ -648,7 +673,7 @@ parse_safe_expression("velocity")
 <picture>
 <source media="(max-width: 600px)" srcset="docs/assets/architecture-execution-mobile.svg">
 <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-execution-light.svg">
-<img src="docs/assets/architecture-execution.svg" width="100%" alt="Isolated solver execution. The calling process accepts a request of up to 4 KiB, admits at most two workers per process, and starts a new process with a clean environment. The worker sets limits of 8 seconds CPU and, on Linux only, 512 MiB of memory, then runs the safe parser, a fixed solver job and verification for up to 2 seconds. The caller reads at most 256 KiB within a 10 second deadline, validates the response and returns a result or a typed error. It is not a complete sandbox.">
+<img src="docs/assets/architecture-execution.svg" width="100%" alt="Isolated solver execution. The calling process accepts a request of up to 4 KiB, admits at most two workers per process, and starts a new process with a clean environment. The worker sets limits of 8 seconds CPU and, on Linux only, 512 MiB of memory, then runs the safe parser, one of four fixed solver jobs, verification for up to 2 seconds and, for the explain jobs, reasoning for up to 1 second. The caller reads at most 256 KiB within a 10 second deadline, validates the response and returns a result or a typed error. It is not a complete sandbox.">
 </picture>
 
 A parser can bound the size of an input, not the cost of solving it. Every job therefore runs in a new process with
@@ -660,26 +685,78 @@ typed error, never a traceback.
 <picture>
 <source media="(max-width: 600px)" srcset="docs/assets/architecture-verification-mobile.svg">
 <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-verification-light.svg">
-<img src="docs/assets/architecture-verification.svg" width="100%" alt="Mathematical verification. The solver claims an answer to the problem as written, with its conditions. Without the solver, the check examines the domain, computes an exact residual and tries to certify that all solutions were found. The report is one of: verified with assumptions, inconclusive with a reason, disproven with the answer withheld, or unsupported.">
+<img src="docs/assets/architecture-verification.svg" width="100%" alt="Mathematical verification. The solver claims an answer to the problem as written, with its conditions. Without the solver, the check examines the domain, computes an exact residual and tries to certify that all solutions were found. The report is one of: verified with assumptions, inconclusive with a reason, disproven with the answer withheld, or unsupported. For a verified answer the explain jobs add steps that are certified one by one, end at the same answer, and show recorded evidence only if the verifier reproduces it.">
 </picture>
 
 The check starts from the problem as it was written, before SymPy can cancel a restriction such as $`x \ne 1`$. It
 does not call the solver again. Agreement at sample points never counts as proof. "Exact" means exact symbolic arithmetic in
 SymPy; it is not a machine-checked formal proof.
 
+### Structured reasoning
+
+`explain_text` and `explain_latex` return the same answer as the solve jobs and add `reasoning`, a JSON record of steps.
+This is a derivation of its own, not a log of what SymPy did inside. The following output was produced by the code
+above it:
+
+```python
+import json
+
+from mathbridge.execution.executor import run_job
+
+if __name__ == "__main__":
+    result = run_job("explain_text", "solve (x^2 - 1)/(x - 1) = 0")
+    reasoning = json.loads(result.output["reasoning"])
+    print(result.output["answer"], "|", reasoning["verification"], "| derivation:", reasoning["derivation"])
+    print("domain:", reasoning["domain_restrictions"], "| completeness:", reasoning["completeness"])
+    for step in reasoning["steps"]:
+        print(step["id"], step["rule"], "|", step["relation"], "|", f" {step['join']} ".join(line["text"] for line in step["lines"]))
+```
+
+```text
+x = -1 | verified | derivation: complete
+domain: ['x - 1 != 0'] | completeness: proven
+s1 problem | given | (x**2 - 1)/(x - 1) = 0
+s2 standard_form | equivalent | x**2 - 1 = 0
+s3 factor | equivalent | (x - 1)*(x + 1) = 0
+s4 zero_product | equivalent | x = 1 or x = -1
+s5 excluded_values | follows | x != 1
+s6 all_solutions | equivalent | x = -1
+s7 substituted | established | Subs((x**2 - 1)/(x - 1), x, -1) = 0
+```
+
+Clearing the denominator brings in `x = 1`, where the original problem is undefined. The reasoning keeps that restriction
+and excludes the value.
+
+- **Certified steps.** SymPy may propose a transformation; a separate exact check has to confirm it. A complete derivation
+  must end at the verified answer, otherwise its steps are not shown.
+- **Relations.** Each step says whether it is equivalent, only follows, or is an equality. Evidence is kept apart from the
+  derivation: it shows that an answer is right, not how it was found.
+- **Assumptions and domain.** `assumptions` lists what the answer needs, such as `a != 0`. `domain_restrictions` lists where
+  the original input is undefined. Each step names the ones it uses.
+- **Completeness.** "All solutions" appears only with a separate certificate. Otherwise the record says that solutions may
+  be missing.
+- **Defensive trace verification.** For definite integrals and limits, the verifier records its computation. The record is
+  shown only if the verifier arrives at exactly the same one again; a corrupted record is left out.
+- **Honest gaps.** A derivation is `complete`, `partial` or `unavailable`, with a reason. An unverified answer shows only the
+  problem, and a disproven one has no reasoning.
+- **Conservative fallbacks.** Reasoning is limited to 12 steps, 32 KiB and one second. If it does not fit, the derivation is
+  left out first, then everything but the assumptions, then the whole field. Expressions are never cut off, and the answer
+  is not affected.
+
 ### Target architecture
 
 <picture>
 <source media="(max-width: 600px)" srcset="docs/assets/architecture-target-mobile.svg">
 <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-target-light.svg">
-<img src="docs/assets/architecture-target.svg" width="100%" alt="Target architecture for V1.0. Planned inputs: maths keyboard, handwriting, notebook camera and image upload. Recognition: existing image clean-up, planned recognition model and planned editable preview. Core: the existing safe parser, isolated solver and verification, and planned structured reasoning. Planned delivery: API, browser workspace and native apps.">
+<img src="docs/assets/architecture-target.svg" width="100%" alt="Target architecture for V1.0. Planned inputs: maths keyboard, handwriting, notebook camera and image upload. Recognition: existing image clean-up, planned recognition model and planned editable preview. Core: the existing safe parser, isolated solver, verification and structured reasoning. Planned delivery: API, browser workspace and native apps.">
 </picture>
 
 ---
 
 ## Security status
 
-The isolated execution layer was reviewed and approved for **trusted internal use only**. MathBridge is not production-ready and not completely sandboxed.
+The isolated execution layer was reviewed and approved for **trusted internal use only**. MathBridge is not production-ready, not completely sandboxed
+and has no security certification. A full engineering and security audit of the repository is still to be done.
 
 | Topic | Status |
 | :--- | :--- |
@@ -704,7 +781,7 @@ The repository has no `SECURITY.md` yet, so there is no documented private chann
 
 ```bash
 python -m pytest tests/test_parser_*.py -q       # safe parser
-python -m pytest tests/test_execution_*.py -q    # isolated execution and verification
+python -m pytest tests/test_execution_*.py -q    # execution, verification and reasoning
 python -m pytest                                 # everything
 ```
 
@@ -716,7 +793,7 @@ python -m pytest                                 # everything
 Passing tests do not prove correctness for inputs that the suite does not contain.
 
 <details>
-<summary><b>Test inventory</b> (30 December 2026)</summary>
+<summary><b>Test inventory</b> (31 December 2026): 8,965</summary>
 
 <br>
 
@@ -742,7 +819,7 @@ Passing tests do not prove correctness for inputs that the suite does not contai
 | `tests/test_latex_translator.py` | End-to-end LaTeX translation and solve verification | 33 |
 | `test_basic_platform.py`, `test_steps.py`, `test_system_equations.py`, `test_formatting_and_cubic.py`, `test_differentiation.py`, `test_partial_differentiation.py`, `test_setup.py` | Core unit, formatting, validation and edge cases | 42 |
 
-**Safe parser: 4,498**
+**Safe parser: 4,503**
 
 | Test file | Scope | Cases |
 | :--- | :--- | ---: |
@@ -755,20 +832,23 @@ Passing tests do not prove correctness for inputs that the suite does not contai
 | `tests/test_parser_definite_multi_integral.py` | Bounds and their order | 246 |
 | `tests/test_parser_grammar.py` | Tokenizer, grammar, ambiguity rules | 200 |
 | `tests/test_parser_ode.py` | Derivative notation, initial conditions | 177 |
-| `tests/test_parser_commands.py` | solve, integrate, differentiate, limit | 159 |
+| `tests/test_parser_commands.py` | solve, integrate, differentiate, limit | 164 |
 | `tests/test_parser_security.py` | Code-execution and attribute-access payloads (harmless) | 75 |
 | `tests/test_parser_hardening.py` | Expensive inputs in a subprocess with timeout | 51 |
 | `tests/test_parser_limits.py` | `ParserLimits` thresholds | 46 |
 | `tests/test_parser_decimal_zero.py` | Decimal zero in size checks | 26 |
 
-**Isolated execution and verification: 1,149**
+**Execution, verification and reasoning: 1,650**
 
 | Test file | Scope | Cases |
 | :--- | :--- | ---: |
 | `tests/test_execution_protocol.py` | Request and response format | 199 |
+| `tests/test_execution_reasoning.py` | Structured reasoning, corrupted traces, budgets | 197 |
 | `tests/test_execution_verification.py` | Verdict rules, zero test, time limits | 166 |
+| `tests/test_execution_integral_check.py` | Definite integrals | 163 |
 | `tests/test_execution_calculus_check.py` | Antiderivatives and ODE solutions | 153 |
 | `tests/test_execution_solver_jobs.py` | Jobs through real workers | 153 |
+| `tests/test_execution_limit_check.py` | Limits | 141 |
 | `tests/test_execution_matrix_check.py` | Matrix operations | 139 |
 | `tests/test_execution_equation_check.py` | Equations, systems, completeness | 104 |
 | `tests/test_execution_solver_semantics.py` | Mathematical meaning of solver results | 102 |
@@ -801,19 +881,23 @@ Recognition can misread a symbol, so the recognised formula is always to be show
 
 ## Mission May 2027
 
-The goal is **MathBridge V1.0 by 31 May 2027**. A controlled MVP for trusted users is targeted for January 2027. Both
-dates are targets, not promises.
+The goal is **MathBridge V1.0 by 31 May 2027**. A showcase of the controlled MVP for trusted
+users is targeted for 4 January 2027. Both dates are targets, not promises.
+
+> [!IMPORTANT]
+> **Task 03A-8, Full Repository Engineering & Security Audit, is mandatory before the MVP showcase.** It covers the
+> original and the new modules. It has not started.
 
 <picture>
 <source media="(max-width: 600px)" srcset="docs/assets/roadmap-mobile.svg">
 <source media="(prefers-color-scheme: light)" srcset="docs/assets/roadmap-light.svg">
-<img src="docs/assets/roadmap.svg" width="100%" alt="Mission May 2027. Built: application, safe parser, isolated execution and verification of equations, matrices, integrals and ODEs. January 2027, controlled MVP as a target: remaining checks, integration of the application with the new engine, controlled access. After the MVP, in planned order: structured reasoning, constants and units, engineering fields one at a time, handwriting recognition, applications in the browser and then native. 31 May 2027, V1.0 as a target: hardening, published benchmarks, public release.">
+<img src="docs/assets/roadmap.svg" width="100%" alt="Mission May 2027. Built: application, safe parser, isolated execution, verification of equations, matrices, integrals, limits and ODEs, and structured reasoning. January 2027, controlled MVP as a target: a mandatory full engineering and security audit, integration of the application with the new engine, controlled access. After the MVP, in planned order: more reasoning, constants and units, engineering fields one at a time, handwriting recognition, applications in the browser and then native. 31 May 2027, V1.0 as a target: hardening, published benchmarks, public release.">
 </picture>
 
 | Stage | Work |
 | :--- | :--- |
-| **Next** | Checks for definite integrals, limits and derivatives; remaining parser features; the application on the new engine |
-| **Reasoning** | Structured steps that can be checked one by one; symbolic computation combined with AI for reading and explaining, never as the source of an answer |
+| **Next** | Task 03A-8, the full engineering and security audit (mandatory before the MVP showcase); the application on the new engine; remaining parser features |
+| **Reasoning** | A check for derivatives, derivations for more methods, display of the original expression; symbolic computation combined with AI for reading and explaining, never as the source of an answer |
 | **Reference knowledge** | Physical constants, formulas and units with dimension checks |
 | **Engineering mathematics** | Transforms, vector calculus and numerical methods; then selected topics from civil, mechanical, electrical, electronics and chemical engineering |
 | **Computer science** | Algorithm complexity and recurrence relations |
@@ -834,7 +918,8 @@ coverage, and a stage moves if its verification is not ready.
 | Audit of 27 input paths; safe parser, commands, ODEs, matrices, LaTeX | PRs #1–#5 |
 | Multiple integrals in text and LaTeX, semantic checks of LaTeX | PRs #6, #8, #9, #10 |
 | Isolated solver execution | PR #11 |
-| Exact verification of equations, matrices, antiderivatives and ODE solutions | Independently approved |
+| Exact verification of equations, matrices, antiderivatives and ODE solutions | PR #12 |
+| Exact verification of definite integrals and limits; structured reasoning (Tasks 03A-6 and 03A-7) | Independently approved, no pull request yet |
 
 </details>
 
@@ -843,8 +928,8 @@ coverage, and a stage moves if its verification is not ready.
 ## Research and development
 
 > [!NOTE]
-> The **Mathematical Reasoning Engine** is a research objective. No code for it exists yet. Symbolic results come from
-> SymPy; MathBridge adds safe parsing, isolation, verification and explanations.
+> The **Mathematical Reasoning Engine**, with its own algorithms, is a research objective and has not been built. Today
+> symbolic results come from SymPy; MathBridge adds safe parsing, isolation, verification and certified reasoning.
 
 The principle is a separation of concerns: **results are computed and checked deterministically, and AI is used for
 perception and language, never as the source of an answer.**
@@ -852,8 +937,8 @@ perception and language, never as the source of an answer.**
 | Concern | Responsibility | Today | Target |
 | :--- | :--- | :--- | :--- |
 | **Deterministic computation** | Produce results | SymPy solver | Reasoning engine with SymPy as reference and fallback |
-| **Rule-based reasoning** | Choose and justify methods | Rule names emitted as steps | Rewrite rules as first-class objects, applied and recorded |
-| **Symbolic verification** | Check a result exactly | Application: re-derivation, substitution, `checkodesol`. New engine: exact residuals and certificates | Check every step of a solution trace |
+| **Rule-based reasoning** | Choose and justify methods | Application: rule names emitted as steps. New engine: certified steps for selected methods | Rewrite rules as first-class objects, applied and recorded |
+| **Symbolic verification** | Check a result exactly | Application: re-derivation, substitution, `checkodesol`. New engine: exact residuals and certificates, and a check of every derivation step shown | Derivations for all supported methods |
 | **Numerical verification** | Independent cross-check | Finite differences, quadrature, limit sampling | Error-bounded numerical methods |
 | **OCR recognition** | Read handwriting into LaTeX | Preprocessing only | Evaluated and fine-tuned model, confirmed by the user |
 | **Personalised explanations** | Adapt wording to the learner | Fixed step text | Language-model wording over a verified trace |
@@ -869,7 +954,7 @@ perception and language, never as the source of an answer.**
 | Matrix and vector operations | SymPy matrices with residual verification | Exact and numerical linear algebra with stability-aware method choice |
 | Calculus and numerical methods | SymPy calculus; numerical checks for verification | Own differentiation and integration strategies; numerical methods with error estimates |
 | Intelligent solver selection | Rule-based classifier picks the problem type | Choose between engine methods and the SymPy reference per problem |
-| Structured solution traces | Human-readable step text | Machine-checkable trace: state, rule and justification per step |
+| Structured solution traces | JSON steps with rule, relation, sources and conditions, for selected methods | Traces that a separate program can check |
 | Benchmark evaluation | Regression suites only | Curated benchmark with accuracy reported by topic |
 
 </details>
@@ -883,9 +968,16 @@ No recognition model has been trained and no recognition accuracy has been measu
 - **Computation relies on SymPy.** A check with exact arithmetic also relies on SymPy's basic operations.
 - **The application and the new engine are separate.** The application is not protected by the safe parser, the isolated
   solver or the exact checks.
-- **Definite integrals, limits and derivatives have no exact check yet** in the new engine.
+- **Derivatives have no exact check yet** in the new engine.
 - **Verified is not the same as complete.** Read the completeness, conditions and scope that come with an answer.
-- **The new engine returns no explanations yet**, and does not cover series or graphs.
+- **Some derivations are partial or missing**, for example for radical and transcendental equations, nonlinear systems, most
+  matrices with parameters, limits that need series expansions, ODE solutions, and integration by parts or substitution.
+- **The original expression is not displayed yet.** Reasoning shows the problem after SymPy's automatic simplification, so
+  `x/x` appears as `1`. The restriction `x != 0` is still listed.
+- **Three inputs are known to end in an internal error** instead of a clear message: `integrate 1/x dx from 1 to I`,
+  `integrate 1/(x + I) dx from 0 to -2*I` and `integrate floor(x) dx from 0 to 2`. No wrong answer is shown. They are
+  tracked for Task 03A-8.
+- **The new engine does not cover series or graphs.**
 
 Security limitations are listed under [Security status](#security-status).
 
@@ -897,7 +989,7 @@ Security limitations are listed under [Security status](#security-status).
 <summary><b>Repository structure</b></summary>
 
 ```text
-MathBridge/
+MathBridgeAI/
 ├── docs/
 │   ├── HANDOFF.md               # Setup on macOS and interfaces of the application
 │   ├── assets/                  # Generated README visuals and social preview
@@ -908,7 +1000,8 @@ MathBridge/
 │   ├── parser/                  # Legacy parsers (expression_parser, matrix_parser)
 │   │                            # and safe parser (tokenizer, grammar, limits, builder,
 │   │                            # commands, ode, matrices, latex)
-│   ├── execution/               # New engine: worker processes, solver jobs, exact checks
+│   ├── execution/               # New engine: worker processes, solver jobs, exact checks,
+│   │                            # structured reasoning
 │   ├── classifier/              # Problem type detection
 │   ├── solver/                  # Solvers of the application (SymPy)
 │   ├── steps/                   # Explanations and formatting
@@ -924,7 +1017,7 @@ MathBridge/
 
 **Interfaces.** The functions of the application are described in [`docs/HANDOFF.md`](docs/HANDOFF.md). That guide
 predates the new engine: its suggested web endpoints must not be built on the legacy parser. The new engine is called
-with `run_job("solve_text", …)` or `run_job("solve_latex", …)`.
+with `run_job` and one of its [four jobs](#quick-start).
 
 **Visuals.** The files in `docs/assets/` are generated with the Python standard library.
 
@@ -968,7 +1061,7 @@ Good contributions are small and testable. Useful starting points:
 **Your first change**
 
 1. Run the quick start and `python -m pytest tests/test_parser_*.py -q`.
-2. For anything larger than a small fix, open an [issue](https://github.com/jaivardhansingh0502/MathBridge/issues)
+2. For anything larger than a small fix, open an [issue](https://github.com/MathBridgeAI/MathBridgeAI/issues)
    first and describe the input, the result and what you expected.
 3. Work on a feature branch and open a pull request into `main`. Nothing is merged without review.
 
@@ -1005,10 +1098,10 @@ technical roadmap.
 **Completed work.** Parser security audit of the application's 27 input paths. Safe-parser architecture:
 tokenizer, Pratt grammar, immutable AST, resource validation and explicit builder. Safe command, ODE, matrix,
 LaTeX and multiple-integral layers. Isolated solver execution. Exact verification of equations, matrices,
-antiderivatives and ODE solutions. Security engineering, adversarial testing and the regression tests of the new
-engine. Pull requests #1–#11.
+integrals, limits and ODE solutions. Certified structured reasoning. Security engineering, adversarial testing and the regression tests of the new
+engine. Pull requests #1–#12.
 
-**Current and planned.** Leads the Mathematical Reasoning Engine v1.0 research (no engine code yet) and the
+**Current and planned.** Leads the Mathematical Reasoning Engine v1.0 research (not built yet) and the
 direction of the planned recognition and cross-platform work.
 </td>
 <td width="50%" valign="top">
