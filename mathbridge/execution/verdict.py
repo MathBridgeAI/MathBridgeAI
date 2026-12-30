@@ -24,7 +24,7 @@ verdict is too large, its conditions are left out, ``omitted`` says how many, an
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, fields, is_dataclass, replace
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import Enum
 from typing import Any
 
@@ -68,7 +68,8 @@ class Method(Enum):
     CERTIFICATE = "certificate"    # proof that nothing satisfies the equations
     DIFFERENTIATION = "differentiation"
     MATRIX_IDENTITY = "matrix_identity"
-    THEOREM = "theorem"
+    THEOREM = "theorem"            # definite integrals: fundamental theorem on every regular piece
+    LOCAL_EXPANSION = "local_expansion"  # limits: exact expansion with a remainder term
 
 
 class Completeness(Enum):
@@ -88,6 +89,7 @@ class Assertion(Enum):
     SOLUTIONS = "solutions"  # the candidates satisfy the problem
     NONE = "none"            # nothing satisfies it
     ALWAYS = "always"        # it holds wherever it is defined
+    NO_VALUE = "no_value"    # the limit or integral does not exist; candidates: one-sided limits shown with it
 
 
 # ---------------------------------------------------------------------------
@@ -140,7 +142,7 @@ class Claim:
                 or type(self.asserts) is not Assertion or type(self.decimal) is not bool
                 or not _is_immutable((self.problem, self.candidates, self.stated))):
             raise TypeError("a claim holds immutable values only")
-        if self.asserts is not Assertion.SOLUTIONS and self.candidates:
+        if self.asserts not in (Assertion.SOLUTIONS, Assertion.NO_VALUE) and self.candidates:
             raise ValueError("only solutions have candidates")
 
     @property
@@ -167,6 +169,9 @@ class Verdict:
     undecided: tuple[str, ...] = ()
     omitted: int = 0  # conditions left out because of the size limit
     scope: Scope | None = None
+    # What the check computed on the way (integral_check.IntegralCase, limit_check.Side), for ``derivation``.
+    # Never serialized, and only a verified verdict may carry it: no other status vouches for it.
+    trace: tuple = field(default=(), compare=False, repr=False)
 
     def __post_init__(self) -> None:
         _check_texts(self.assumptions, self.proven, self.undecided)
@@ -177,6 +182,8 @@ class Verdict:
         if (self.reason is not None and type(self.reason) is not Reason
                 or self.scope is not None and type(self.scope) is not Scope):
             raise TypeError("invalid verdict field")
+        if type(self.trace) is not tuple or not _is_immutable(self.trace):
+            raise TypeError("a trace holds immutable values only")
         decided = self.status in (Status.VERIFIED, Status.DISPROVEN)
         valid = decided == (self.reason is None) and self.omitted >= 0
         if self.status is Status.VERIFIED:
@@ -186,7 +193,7 @@ class Verdict:
         elif self.status is Status.UNSUPPORTED:
             valid &= self.reason is Reason.NO_VERIFIER and self.evidence is Evidence.NONE
         if self.status is not Status.VERIFIED:
-            valid &= self.scope is None
+            valid &= self.scope is None and self.trace == ()
         if decided:
             valid &= self.method is not Method.NONE
         if not valid:
@@ -213,7 +220,7 @@ class Verdict:
         count = self.omitted + len(self.assumptions) + len(self.proven) + len(self.undecided)
         small = self
         if self.status is Status.VERIFIED:  # nor "complete": that may depend on a missing assumption
-            small = replace(self, status=Status.INCONCLUSIVE, reason=Reason.TOO_LARGE, scope=None,
+            small = replace(self, status=Status.INCONCLUSIVE, reason=Reason.TOO_LARGE, scope=None, trace=(),
                             completeness=uncertified(self.completeness))
         return replace(small, assumptions=(), proven=(), undecided=(), omitted=count)
 

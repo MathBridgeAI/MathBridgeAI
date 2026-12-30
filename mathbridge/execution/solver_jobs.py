@@ -3,9 +3,10 @@
     text  --route--> exactly one safe parser --> parsed SymPy objects --> one fixed handler
     LaTeX --parse_safe_latex----------------^
 
-``solve_text`` and ``solve_latex`` are the only entry points. The parsed objects are used directly:
-nothing is turned back into text and parsed again, there is no fallback to the legacy parsers (their
-modules are not even imported) and no string reaches ``sympify``, ``eval`` or ``lambdify``.
+``solve_text``, ``solve_latex`` and their ``explain_`` variants are the only entry points. The parsed
+objects are used directly: nothing is turned back into text and parsed again, there is no fallback to the
+legacy parsers (their modules are not even imported) and no string reaches ``sympify``, ``eval`` or
+``lambdify``.
 
 Existing algorithms are reused where they are sound for already validated input (real-aware
 differentiation/integration, limits, matrices). These parts of ``basic_solver`` are deliberately not
@@ -31,10 +32,14 @@ and by an independent certificate (``equation_check``, ``calculus_check``). Else
 (``sin(x) = 1/2`` lists two of infinitely many, ``y' = y^2`` misses y = 0).
 ``domain_restrictions``: where the expression or equation as written is undefined, for example
 ``x - 1 != 0`` for ``(x^2 - 1)/(x - 1)``. Not reported yet for derivatives, limits and
-definite integrals.
+definite integrals (the checks of the last two take it into account).
 
 ``verification``: a JSON object, see ``verdict``. If a check disproves the answer, ``status`` is
 "rejected" and only the fields that describe the input are kept.
+
+``explain_text`` and ``explain_latex`` return the same fields and, if there is room, ``reasoning``: a JSON
+object, see ``reasoning``. It is made after everything else, within its own time limit, and is left out or
+reduced rather than changing or losing the answer. A rejected answer has none.
 
 Errors: only the safe parser's own exceptions and ``UnsupportedProblemError`` become messages for
 the user; anything else is an internal error (see ``worker._run``). Time and memory are bounded by
@@ -58,13 +63,19 @@ from sympy.core.random import seed as seed_sympy
 from sympy.matrices.exceptions import MatrixError
 from sympy.polys.polyerrors import BasePolynomialError
 
-from mathbridge.execution import response_budget
+from mathbridge.execution import response_budget, soft_deadline
+from mathbridge.execution.derivation import explain
 from mathbridge.execution.equation_check import EquationProblem
-from mathbridge.execution.protocol import ExecutionResult, ExecutionStatus, ProtocolError, encode_response
+from mathbridge.execution.exact_check import PathCondition
+from mathbridge.execution.protocol import (
+    MAX_OUTPUT_FIELDS, ExecutionResult, ExecutionStatus, ProtocolError, encode_response,
+)
+from mathbridge.execution.reasoning import MAX_REASONING_BYTES, Gap, encoded_size, without_steps
 from mathbridge.execution.solver_equations import Restrictions, Solutions, solve_equation, solve_system
 from mathbridge.execution.solver_errors import UnsupportedProblemError
 from mathbridge.execution.solver_integrals import IntegralResult, definite, indefinite
 from mathbridge.execution.solver_matrices import solve_matrix
+from mathbridge.execution.soft_deadline import Failure
 from mathbridge.execution.verdict import Assertion, Claim, Completeness, Reason, Status, Verdict, inconclusive
 from mathbridge.execution.verification import CHECKS, verify
 from mathbridge.parser.builder import (
@@ -81,6 +92,7 @@ from mathbridge.solver.basic_solver import _solve_limit, safe_real_diff
 MAX_ANSWER_UNITS = 20_000    # expression nodes + number digits in one printed value
 MAX_INTEGER_DIGITS = 4_000   # one number (Python refuses to print more than 4300 digits)
 MAX_OUTPUT_CHARS = 200_000   # all fields together (the protocol allows 256 KiB)
+MAX_REASONING_SECONDS = 1.0  # less than for verification: an answer that is ready must not be put at risk
 
 # Command words of the existing app without a safe path yet: a clear answer instead of a syntax error.
 _UNSUPPORTED_RE = re.compile(
@@ -100,8 +112,9 @@ class _Case:
 
     problem: Any
     candidates: tuple = ()
-    conditions: tuple[DomainRestriction, ...] = ()
+    conditions: tuple[DomainRestriction | PathCondition, ...] = ()
     decimal: bool = False
+    asserts: Assertion | None = None  # None: follows from the status
 
 
 # ---------------------------------------------------------------------------
@@ -280,6 +293,17 @@ def _integral_output(operation: str, result: IntegralResult, **extra: str) -> Ou
     return _result(operation, result.status, result.value, **extra)
 
 
+def _definite(operation: str, command: SafeCommand, limits: list, **info: str) -> tuple[Output, _Case]:
+    result = definite(command.expression, limits)
+    output = _integral_output(operation, result, **info)
+    stated = tuple(item for item in result.conditions if not isinstance(item, str))
+    if result.status == "undefined":
+        return output, _Case(command, conditions=stated, asserts=Assertion.NO_VALUE)
+    # An integral that is only repeated says nothing that could be checked.
+    candidates = () if isinstance(result.value, Integral) else (result.value,)
+    return output, _Case(command, candidates, stated)
+
+
 def _antiderivative(operation: str, command: SafeCommand, **info: str) -> tuple[Output, _Case]:
     result = indefinite(command.expression, command.variables)
     output = _integral_output(operation, result, constant_omitted="true", **info, **_domain(command.restrictions or ()))
@@ -288,24 +312,23 @@ def _antiderivative(operation: str, command: SafeCommand, **info: str) -> tuple[
     return output, _Case(command, candidates, stated)
 
 
-def _integral(command: SafeCommand) -> Output | tuple[Output, _Case]:
+def _integral(command: SafeCommand) -> tuple[Output, _Case]:
     (variable,) = command.variables
     if command.bounds is None:
         return _antiderivative("indefinite_integral", command, variables=str(variable))
-    result = definite(command.expression, [(variable, *command.bounds)])
-    return _integral_output("definite_integral", result, variables=str(variable))
+    return _definite("definite_integral", command, [(variable, *command.bounds)], variables=str(variable))
 
 
-def _multiple_integral(command: SafeCommand) -> Output | tuple[Output, _Case]:
+def _multiple_integral(command: SafeCommand) -> tuple[Output, _Case]:
     """Integrate in exactly the order the parser fixed: ``variables[0]`` is the innermost."""
     info = {"variables": _names(command.variables), "integration_order": "innermost_first"}
     if not command.multi_bounds:
         return _antiderivative("multiple_integral", command, **info)
     limits = [(v, *bounds) for v, bounds in zip(command.variables, command.multi_bounds, strict=True)]
-    return _integral_output("definite_multiple_integral", definite(command.expression, limits), **info)
+    return _definite("definite_multiple_integral", command, limits, **info)
 
 
-def _limit(command: SafeCommand) -> Output:
+def _limit(command: SafeCommand) -> tuple[Output, _Case]:
     (variable,) = command.variables
     problem = SimpleNamespace(
         lhs=command.expression, target_var=variable, limit_point=command.point, limit_dir=command.direction
@@ -319,9 +342,12 @@ def _limit(command: SafeCommand) -> Output:
         for name in ("left", "right"):
             if result.extra[name] is not None:
                 info[name] = _text(result.extra[name])
-        return _message("limit", "does_not_exist", "the limit does not exist", **info)
+        # The one-sided values are shown, so they are part of what has to be checked.
+        return (_message("limit", "does_not_exist", "the limit does not exist", **info),
+                _Case(command, tuple(sides), asserts=Assertion.NO_VALUE))
     status = "infinite" if result.answer.has(oo, -oo) else "solved"
-    return _result("limit", status, result.answer, **_approximation(result.answer), **info)
+    return (_result("limit", status, result.answer, **_approximation(result.answer), **info),
+            _Case(command, (result.answer,)))
 
 
 def _is_linear(ode: SafeODE) -> bool:
@@ -440,11 +466,11 @@ _KIND_HANDLERS: MappingProxyType[str, Callable[[Any], Output | tuple[Output, _Ca
 })
 
 
-def _solve(kind: str, value: Any, source: str, **extra: str) -> Output:
+def _solve(kind: str, value: Any, source: str, explained: bool = False, **extra: str) -> Output:
     """``source``: the text the parser read. SymPy objects no longer show cancelled terms and decimals."""
     _seed()
     output, case = _handle(kind, value, source)
-    return _finish({**output, **extra}, replace(case, decimal=_DECIMAL_RE.search(source) is not None))
+    return _finish({**output, **extra}, replace(case, decimal=_DECIMAL_RE.search(source) is not None), explained)
 
 
 def _seed() -> None:
@@ -488,17 +514,54 @@ def _claim(output: Output, case: _Case) -> Claim:
         conditions=tuple(json.loads(output.get("conditions", "[]"))),
         domain_known=getattr(case.problem, "restrictions", None) is not None and output["operation"] in CHECKS,
         completeness=complete.get(output.get("solutions_complete", ""), Completeness.NOT_APPLICABLE),
-        asserts=_ASSERTIONS.get(output["status"], Assertion.SOLUTIONS),
+        asserts=case.asserts or _ASSERTIONS.get(output["status"], Assertion.SOLUTIONS),
         stated=case.conditions, decimal=case.decimal,
     )
 
 
-def _finish(output: Output, case: _Case) -> Output:
+def _finish(output: Output, case: _Case, explained: bool) -> Output:
+    claim = None
     try:
-        verdict = verify(_claim(output, case))
+        claim = _claim(output, case)
+        verdict = verify(claim)
     except (TypeError, ValueError):  # a claim that breaks the contract must not cost the answer
         verdict = inconclusive(Reason.CHECK_FAILED)
-    return _with_verdict(output, verdict)
+    output = _with_verdict(output, verdict)
+    return _with_reasoning(output, claim, verdict) if explained and claim is not None else output
+
+
+_GAPS = MappingProxyType({
+    Failure.EXPIRED: Gap.BUDGET, Failure.UNAVAILABLE: Gap.BUDGET, Failure.MEMORY: Gap.MEMORY, Failure.ERROR: Gap.FAILED,
+})
+
+
+def _with_reasoning(output: Output, claim: Claim, verdict: Verdict) -> Output:
+    """Add ``reasoning`` in the most detailed form that fits. Every other field stays as it is."""
+    if verdict.status is Status.DISPROVEN or len(output) >= MAX_OUTPUT_FIELDS:
+        return output
+    if output["verification"] != verdict.to_json():  # it was too large; explain what is shown instead
+        verdict = verdict.without_conditions()
+    domain = tuple(json.loads(output["domain_restrictions"])) if "domain_restrictions" in output else None
+
+    def versions() -> list[str]:
+        found = []
+        for version in explain(claim, verdict, domain):
+            try:
+                found.append(version.to_json(_text, _latex))
+            except LimitExceededError:
+                continue
+        return found
+
+    seconds = min(MAX_REASONING_SECONDS, soft_deadline.available_seconds())
+    result = soft_deadline.run_bounded(versions, seconds)
+    texts = result.value or []
+    gap = Gap.TOO_LARGE if result.failure is None else _GAPS[result.failure]
+    known = verdict.assumptions if verdict.status is Status.VERIFIED else claim.conditions
+    texts.append(without_steps(verdict.status, verdict.completeness, known, gap).to_json(_text, _latex))
+    for text in texts:
+        if encoded_size("reasoning", text) <= MAX_REASONING_BYTES and _fits(complete := {**output, "reasoning": text}):
+            return complete
+    return output
 
 
 def _with_verdict(output: Output, verdict: Verdict) -> Output:
@@ -536,25 +599,36 @@ def _fits(output: Output) -> bool:
     return True
 
 
-def solve_text(text: str) -> Output:
-    """Solve one typed problem. The route depends on the notation only; parsers are never retried."""
+def _read(text: str) -> tuple[str, Any, str]:
+    """(kind, parsed value, text that was parsed). The route depends on the notation only; parsers are never retried."""
     stripped = text.strip(" \t")
     if _UNSUPPORTED_RE.match(stripped):
         raise UnsupportedProblemError("This command is not supported yet")
     if looks_like_matrix_input(text):
-        output = _solve("matrix", parse_safe_matrix_command(text), text)
-    elif looks_like_command(text):
-        output = _solve("command", parse_safe_command(text), text)
-    elif "=" in text:
-        output = _solve("equation", parse_safe_equation(text), text)
-    else:
-        word = _SIMPLIFY_RE.match(stripped)
-        source = stripped[word.end():] if word else text
-        output = _solve("expression", parse_safe_expression(source), source)
-    return output
+        return "matrix", parse_safe_matrix_command(text), text
+    if looks_like_command(text):
+        return "command", parse_safe_command(text), text
+    if "=" in text:
+        return "equation", parse_safe_equation(text), text
+    word = _SIMPLIFY_RE.match(stripped)
+    source = stripped[word.end():] if word else text
+    return "expression", parse_safe_expression(source), source
 
 
-def solve_latex(text: str) -> Output:
+def solve_text(text: str) -> Output:
+    """Solve one typed problem."""
+    return _solve(*_read(text))
+
+
+def explain_text(text: str) -> Output:
+    return _solve(*_read(text), explained=True)
+
+
+def solve_latex(text: str, explained: bool = False) -> Output:
     """Solve one LaTeX problem; ``interpreted`` shows how it was read (useful to check OCR)."""
     parsed = parse_safe_latex(text)
-    return _solve(parsed.kind, parsed.value, parsed.translated, interpreted=parsed.translated)
+    return _solve(parsed.kind, parsed.value, parsed.translated, explained, interpreted=parsed.translated)
+
+
+def explain_latex(text: str) -> Output:
+    return solve_latex(text, explained=True)

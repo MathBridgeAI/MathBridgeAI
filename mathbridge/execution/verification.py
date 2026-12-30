@@ -1,5 +1,5 @@
 """Bounded dispatch of verification checks (contract: ``verdict``; checks: ``equation_check``,
-``matrix_check``, ``calculus_check``).
+``matrix_check``, ``calculus_check``, ``limit_check``, ``integral_check``).
 
 ``verify`` runs the check registered for the operation under a soft time budget. Whatever a check
 returns, there is no "verified" without a known domain, with an undecided or unmentioned condition,
@@ -10,7 +10,8 @@ only without a verdict.
 
 Completeness (or "nothing satisfies this") needs a certificate. It is looked for after the
 check, within the same budget, so that running out of time there does not cost the verdict. A
-certificate confirms what the solver claims and never raises it.
+certificate confirms what the solver claims and never raises it. "The limit or integral does not
+exist" (``Assertion.NO_VALUE``) needs none: the check computes the value itself.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ from typing import Callable, Mapping
 from mathbridge.execution import soft_deadline
 from mathbridge.execution.calculus_check import certify_ode, check_antiderivative, check_ode
 from mathbridge.execution.equation_check import certify_equations, check_equations
+from mathbridge.execution.integral_check import check_definite
+from mathbridge.execution.limit_check import check_limit
 from mathbridge.execution.matrix_check import MATRIX_OPERATIONS, certify_matrix, check_matrix
 from mathbridge.execution.soft_deadline import Failure
 from mathbridge.execution.verdict import (
@@ -42,11 +45,13 @@ Certificate = Callable[[Claim], bool]
 
 _EQUATIONS = ("solve", "solve_system", "equality_check")
 _ANTIDERIVATIVES = ("indefinite_integral", "multiple_integral")
+_DEFINITE = ("definite_integral", "definite_multiple_integral")
 
-# operation -> trusted check. Derivatives, definite integrals and limits have none yet.
+# operation -> trusted check. Derivatives have none yet.
 CHECKS: Mapping[str, Check] = MappingProxyType({
     **dict.fromkeys(_EQUATIONS, check_equations), **dict.fromkeys(MATRIX_OPERATIONS, check_matrix),
-    **dict.fromkeys(_ANTIDERIVATIVES, check_antiderivative), "ode": check_ode})
+    **dict.fromkeys(_ANTIDERIVATIVES, check_antiderivative), **dict.fromkeys(_DEFINITE, check_definite),
+    "limit": check_limit, "ode": check_ode})
 CERTIFICATES: Mapping[str, Certificate] = MappingProxyType({
     **dict.fromkeys(_EQUATIONS, certify_equations), **dict.fromkeys(MATRIX_OPERATIONS, certify_matrix),
     "ode": certify_ode})
@@ -107,7 +112,7 @@ def _enforced(claim: Claim, verdict: Verdict, certified: bool = False) -> Verdic
     mentioned = {*verdict.assumptions, *verdict.proven, *verdict.undecided}
     missing = tuple(dict.fromkeys(text for text in claim.conditions if text not in mentioned))
     if verdict.status is Status.VERIFIED and (missing or not claim.domain_known):
-        verdict = replace(verdict, status=Status.INCONCLUSIVE, reason=Reason.DOMAIN, scope=None)
+        verdict = replace(verdict, status=Status.INCONCLUSIVE, reason=Reason.DOMAIN, scope=None, trace=())
     completeness = claim.completeness
     if not (certified and verdict.status is Status.VERIFIED):
         completeness = uncertified(completeness)

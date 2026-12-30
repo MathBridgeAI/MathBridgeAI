@@ -53,11 +53,11 @@ def _rows(matrix: Sequence) -> Rows:
     return tuple(tuple(matrix.row(i)) for i in range(matrix.rows))
 
 
-def _identity(size: int) -> Rows:
+def identity(size: int) -> Rows:
     return tuple(tuple(Integer(i == j) for j in range(size)) for i in range(size))
 
 
-def _product(a: Rows, b: Rows) -> Rows:
+def product(a: Rows, b: Rows) -> Rows:
     return tuple(tuple(Add(*(x * y for x, y in zip(row, column, strict=True))) for column in zip(*b)) for row in a)
 
 
@@ -137,7 +137,7 @@ def _evaluated(node: g.Node, literals: Mapping[str, Rows]) -> Rows | Expr:
         for operator, factor, _implicit in node.rest:
             right = _evaluated(factor, literals)
             if type(value) is tuple and type(right) is tuple:
-                value = _product(value, right)
+                value = product(value, right)
             elif type(value) is not tuple and type(right) is not tuple:
                 value = value * right if operator == "*" else value / right
             else:
@@ -149,14 +149,14 @@ def _evaluated(node: g.Node, literals: Mapping[str, Rows]) -> Rows | Expr:
         base = _evaluated(node.base, literals)
         if isinstance(node.exponent, g.Symbol):  # the parser accepts only T
             return tuple(zip(*base))
-        value = _identity(len(base))
+        value = identity(len(base))
         for _ in range(int(build(node.exponent))):
-            value = _product(base, value)
+            value = product(base, value)
         return value
     raise Undecided(Reason.UNDECIDED)
 
 
-def _operand(source: MatrixSource | None) -> Rows:
+def operand(source: MatrixSource | None) -> Rows:
     if source is None:
         raise Undecided(Reason.DOMAIN)
     value = _evaluated(source.node, {name: _rows(matrix) for name, matrix in source.literals})
@@ -236,7 +236,7 @@ def _check_rref(a: Rows, reduced: Rows, pivots: tuple[int, ...], conditions: Con
         _expect_all_zero(entry for row in a for entry in row)
         return
     basis = _part(a, range(len(a)), pivots)
-    _expect_equal(_product(basis, reduced[:len(pivots)]), a)
+    _expect_equal(product(basis, reduced[:len(pivots)]), a)
     _require_one(_minors(a, len(pivots), pivots), conditions)
 
 
@@ -245,7 +245,7 @@ def _check_rref(a: Rows, reduced: Rows, pivots: tuple[int, ...], conditions: Con
 # ---------------------------------------------------------------------------
 
 
-def _characteristic(a: Rows) -> list[Expr]:
+def characteristic(a: Rows) -> list[Expr]:
     """Coefficients of det(t*I - A), highest power first: (-1)^k times the sum of the principal k-minors."""
     size = len(a)
     return [Integer(-1) ** k * Add(*(determinant(_part(a, chosen, chosen)) for chosen in combinations(range(size), k)))
@@ -255,7 +255,7 @@ def _characteristic(a: Rows) -> list[Expr]:
 def _check_spectrum(a: Rows, spectrum: tuple[tuple[Expr, int], ...], conditions: Conditions) -> None:
     if sum(m for _, m in spectrum) != len(a) or any(m < 1 for _, m in spectrum):
         raise Disproven(Evidence.EXACT)
-    expected = _characteristic(a)
+    expected = characteristic(a)
     if all(c.is_Rational for c in expected):
         _check_rational_spectrum(expected, spectrum)
         return
@@ -305,9 +305,9 @@ def _check_eigenvectors(a: Rows, spaces: tuple, conditions: Conditions) -> None:
     for value, multiplicity, vectors in spaces:
         if not 1 <= len(vectors) <= multiplicity or any(len(v) != size for v in vectors):
             raise Disproven(Evidence.EXACT)
-        shifted = _combined(a, _identity(size), -value)
+        shifted = _combined(a, identity(size), -value)
         columns: Rows = tuple(zip(*vectors))
-        _expect_all_zero(entry for row in _product(shifted, columns) for entry in row)
+        _expect_all_zero(entry for row in product(shifted, columns) for entry in row)
         _require_one(_minors(columns, len(vectors)), conditions)  # independent, so none is zero
         if len(vectors) < multiplicity:  # else the dimension cannot be larger anyway
             _require_one(_minors(shifted, size - len(vectors)), conditions)
@@ -321,8 +321,8 @@ def _check_eigenvectors(a: Rows, spaces: tuple, conditions: Conditions) -> None:
 def _inverse(a: Rows, answer: Rows, conditions: Conditions) -> None:
     if len(answer) != len(a) or any(len(row) != len(a) for row in answer):
         raise Disproven(Evidence.EXACT)
-    _expect_equal(_product(a, answer), _identity(len(a)))
-    _expect_equal(_product(answer, a), _identity(len(a)))
+    _expect_equal(product(a, answer), identity(len(a)))
+    _expect_equal(product(answer, a), identity(len(a)))
 
 
 def _inspected(a: Rows, answer: tuple, conditions: Conditions) -> None:
@@ -366,8 +366,8 @@ def check_matrix(claim: Claim) -> Verdict:
         if command.restrictions is None:
             raise Undecided(Reason.DOMAIN)
         if command.operation == "solve_linear":
-            return check_equations(_as_equations(claim))
-        a = _operand(command.source)
+            return check_equations(as_equations(claim))
+        a = operand(command.source)
         conditions = Conditions(claim)
         conditions.grant(command.restrictions)
         (answer,) = claim.candidates
@@ -387,10 +387,10 @@ def check_matrix(claim: Claim) -> Verdict:
                    assumptions=conditions.assumptions(), proven=tuple(conditions.proven))
 
 
-def _as_equations(claim: Claim) -> Claim:
+def as_equations(claim: Claim) -> Claim:
     """A*x = b row by row, recomputed from the syntax trees."""
     command: SafeMatrixCommand = claim.problem
-    a, b = _operand(command.source), _operand(command.rhs_source)
+    a, b = operand(command.source), operand(command.rhs_source)
     unknowns = unknown_symbols(command)
     equations = tuple(
         (Add(*(x * v for x, v in zip(row, unknowns, strict=True))), value) for row, (value,) in zip(a, b, strict=True))
@@ -413,8 +413,8 @@ def certify_matrix(claim: Claim) -> bool:
                 decided(item.base).outcome in (Zero.NONZERO, Zero.NOT_IDENTICALLY_ZERO) for item in claim.stated):
             return False  # under an impossible condition everything would be "proven"
         if command.operation == "solve_linear":
-            return certify_equations(_as_equations(claim))
+            return certify_equations(as_equations(claim))
         return (command.operation == "inv" and claim.asserts is Assertion.NONE and not claim.stated
-                and certainly(determinant(_operand(command.source)), Zero.ZERO))
+                and certainly(determinant(operand(command.source)), Zero.ZERO))
     except (Disproven, Undecided):
         return False

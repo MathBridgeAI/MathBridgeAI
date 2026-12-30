@@ -102,11 +102,24 @@ def _solve_latex(text: str) -> Mapping[str, str]:
     return solve_latex(text)
 
 
+def _explain_text(text: str) -> Mapping[str, str]:
+    from mathbridge.execution.solver_jobs import explain_text
+
+    return explain_text(text)
+
+
+def _explain_latex(text: str) -> Mapping[str, str]:
+    from mathbridge.execution.solver_jobs import explain_latex
+
+    return explain_latex(text)
+
+
 # Production jobs: a fixed allowlist. The legacy parse_expr pipeline must never be registered here.
 # Jobs must be fixed, trusted handlers that never start processes: a descendant that calls setsid
 # is not contained. Trusted internal use only; not approved for a public API.
 PRODUCTION_JOBS: Mapping[str, Job] = MappingProxyType(
-    {"solve_text": _solve_text, "solve_latex": _solve_latex}
+    {"solve_text": _solve_text, "solve_latex": _solve_latex,
+     "explain_text": _explain_text, "explain_latex": _explain_latex}
 )
 
 EXIT_OK = 0              # a complete protocol response was written

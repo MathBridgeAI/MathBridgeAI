@@ -118,9 +118,9 @@ class SafeCommand:
     direction: str | None = None  # limit direction: "+-", "+" or "-"
     ode: SafeODE | None = None  # ode only
     multi_bounds: tuple[tuple[Expr, Expr], ...] = ()  # definite multi_integrate only: (lower, upper) per variable
-    # Where the equations or the integrand as written are undefined; SymPy may already have cancelled
-    # the terms (x*y/y = 2 becomes x = 2). None: not determined (only solve and indefinite integrals
-    # have it, an ODE has its own). Metadata: not part of equality.
+    # Where the input as written (equations, integrand and bounds, or expression and limit point) is
+    # undefined; SymPy may already have cancelled the terms (x*y/y = 2 becomes x = 2). None: not
+    # determined (derivatives; an ODE has its own). Metadata: not part of equality.
     restrictions: tuple[DomainRestriction, ...] | None = field(default=None, compare=False, repr=False)
     # multi_integrate: `variables` in integration order, innermost integral first
     # ("double integrate f dx dy" -> (x, y): integrate over x, then over y).
@@ -237,10 +237,11 @@ def _expression(text: str, what: str, limits: ParserLimits) -> Expr:
     return parse_safe_expression(_require(text, what), limits)
 
 
-def _known_restrictions(text: str, limits: ParserLimits) -> tuple[DomainRestriction, ...] | None:
-    """For text that was accepted already: a failure here must not reject it."""
+def _known_restrictions(limits: ParserLimits, *texts: str) -> tuple[DomainRestriction, ...] | None:
+    """For texts that were accepted already: a failure here must not reject them."""
     try:
-        return parse_domain_restrictions(text.strip(" \t"), limits)
+        return tuple(dict.fromkeys(
+            item for text in texts for item in parse_domain_restrictions(text.strip(" \t"), limits)))
     except (ArithmeticError, TypeError, ValueError):  # ValueError: also the parser's own errors
         return None
 
@@ -646,8 +647,10 @@ def _definite_multiple(parts: _DefiniteParts, limits: ParserLimits, required: in
         )
         for name in order
     )
+    bound_texts = (text for name in order for text in (by_name[name].lower, by_name[name].upper))
     return SafeCommand(
-        "multi_integrate", expression=expr, variables=tuple(Symbol(name) for name in order), multi_bounds=built
+        "multi_integrate", expression=expr, variables=tuple(Symbol(name) for name in order), multi_bounds=built,
+        restrictions=_known_restrictions(limits, parts.integrand, *bound_texts),
     )
 
 
@@ -692,7 +695,7 @@ def _multi_integrate(
         raise MathSyntaxError("Each integration variable may appear only once")
     expr = budget.expression(head, "integrand")
     return SafeCommand(
-        "multi_integrate", expression=expr, variables=variables, restrictions=_known_restrictions(head, limits)
+        "multi_integrate", expression=expr, variables=variables, restrictions=_known_restrictions(limits, head)
     )
 
 
@@ -721,14 +724,15 @@ def _integrate(body: str, limits: ParserLimits) -> SafeCommand:
     explicit = _variable(given[0], limits) if given else None
 
     expr = _expression(head, "integrand", limits)
-    bounds = None
+    bounds, texts = None, [head]
     if "from" in parts:
+        texts += [parts["from"], upper_text]
         bounds = (_expression(parts["from"], "lower bound", limits), _expression(upper_text, "upper bound", limits))
     variable = _select_variable(expr, explicit, "'integrate x*y dx' or '... wrt x'")
     if bounds is not None and any(variable in b.free_symbols for b in bounds):
         raise AmbiguousNotationError(f"The bounds must not contain the integration variable {variable.name}")
-    restrictions = _known_restrictions(head, limits) if bounds is None else None
-    return SafeCommand("integrate", expression=expr, variables=(variable,), bounds=bounds, restrictions=restrictions)
+    return SafeCommand("integrate", expression=expr, variables=(variable,), bounds=bounds,
+                       restrictions=_known_restrictions(limits, *texts))
 
 
 def _differentiate(body: str, limits: ParserLimits) -> SafeCommand:
@@ -836,7 +840,8 @@ def _limit(body: str, limits: ParserLimits) -> SafeCommand:
     if variable in point.free_symbols:
         raise AmbiguousNotationError("The limit point must not contain the limit variable")
     expr = _expression(expr_text, "expression", limits)
-    return SafeCommand("limit", expression=expr, variables=(variable,), point=point, direction=direction)
+    return SafeCommand("limit", expression=expr, variables=(variable,), point=point, direction=direction,
+                       restrictions=_known_restrictions(limits, expr_text, point_text))
 
 
 _HANDLERS = MappingProxyType({

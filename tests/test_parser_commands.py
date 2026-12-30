@@ -409,6 +409,11 @@ def test_generated_commands_never_crash_or_hang() -> None:
         ("integrate (x^2 - 1)/(x - 1)", ["x - 1 != 0"]),
         ("double integrate x/x + 0*ln(y) dx dy", ["x != 0", "y != 0"]),
         ("integrate x^2 dx", []),
+        ("integrate x/x dx from 0 to 1", ["x != 0"]),
+        ("integrate x dx from 1/a*a to 2", ["a != 0"]),
+        ("double integrate x*y/y from x = 0 to 1/b, y = 1 to 2", ["b != 0", "y != 0"]),
+        ("limit x/x as x -> 0", ["x != 0"]),
+        ("limit x as x -> a/a", ["a != 0"]),
     ],
 )
 def test_integrand_restrictions_survive_cancellation(text: str, expected: list) -> None:
@@ -416,5 +421,5 @@ def test_integrand_restrictions_survive_cancellation(text: str, expected: list) 
 
 
 def test_commands_without_metadata_say_so() -> None:
-    for text in ("integrate x/x dx from 0 to 1", "differentiate x/x + x wrt x", "limit x/x as x -> 0"):
+    for text in ("differentiate x/x + x wrt x", "partial x/x + x wrt x"):
         assert parse_safe_command(text).restrictions is None  # unknown, not "none"

@@ -162,7 +162,7 @@ def _check_identity(problem: EquationProblem) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _excluded(problem: EquationProblem, point: Assignment) -> bool:
+def is_excluded(problem: EquationProblem, point: Assignment) -> bool:
     """Is the original input certainly undefined at this point?"""
     for item in problem.restrictions:
         try:
@@ -230,7 +230,7 @@ def _certify_polynomial(claim: Claim, numerator: Coefficients, candidates: list[
             continue
         if factor.degree() == 1:
             high, low = factor.all_coeffs()
-            if _excluded(problem, {variable: -low / high}):
+            if is_excluded(problem, {variable: -low / high}):
                 continue
         left.append(factor)
     for factor in left:
@@ -254,7 +254,7 @@ def _certify_product(
     if not implied(leading, _given(claim)):
         return False
     if not roots:
-        return degree == 1 and _excluded(claim.problem, {variable: -numerator.get((0,), Integer(0)) / leading})
+        return degree == 1 and is_excluded(claim.problem, {variable: -numerator.get((0,), Integer(0)) / leading})
     if degree > MAX_PRODUCT_DEGREE or len(roots) > degree:
         return False
     for cuts in combinations(range(1, degree), len(roots) - 1):  # multiplicities m >= 1 with sum = degree
@@ -311,7 +311,7 @@ def _certify_linear(claim: Claim, numerators: list[Coefficients], candidates: li
             point = matrix.extract(rows, list(range(size))).inv() * constants.extract(rows, [0])
             if any(certainly(value, Zero.NONZERO) for value in matrix * point - constants):
                 return True
-            return _excluded(problem, dict(zip(problem.variables, point)))
+            return is_excluded(problem, dict(zip(problem.variables, point)))
         if max(matrix.shape) > MAX_SYMBOLIC_SIZE:
             return False
     else:
