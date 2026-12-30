@@ -904,3 +904,57 @@ def test_source_calls_no_solver_operation() -> None:
         if isinstance(node, ast.Call):
             name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
             assert name not in forbidden, f"calls {name}() at line {node.lineno}"
+
+
+# ---------------------------------------------------------------------------
+# Metadata for verification: domain and source as written
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("[[x/x, 1], [0, a^(-1)*a]]", ["x != 0", "a != 0"]),     # both entries are 1 after cancellation
+        ("[[0*(1/(x - 1)), 1]]", ["x - 1 != 0"]),
+        ("[[x^a/x^a, 1]]", ["x != 0 or re(a) > 0", "x**a != 0"]),
+        ("[[ln(x) - ln(x), tan(y)*0]]", ["x != 0", "cos(y) != 0"]),
+        ("x/x*[[1, 2]]", ["x != 0"]),
+        ("[[1, 2]]*x/x", ["x != 0"]),                            # the scalar divides a matrix
+        ("[[1, 2], [3, 4]]^(z/z)", ["z != 0"]),
+        ("[[1/x, 1], [1, 1]]^0", ["x != 0"]),
+        ("[[1, 2], [3, 4]] x = [1/c - 1/c, 2]", ["c != 0"]),
+        ("[[1/b, 1]]^T", ["b != 0"]),
+        ("[[1, 2/3], [sqrt(2), pi]]/2", []),
+    ],
+)
+def test_restrictions_survive_cancellation(text: str, expected: list) -> None:
+    assert sorted(map(str, parse_safe_matrix_command(text).restrictions)) == sorted(expected)
+
+
+def test_metadata_does_not_change_equality_values_or_acceptance(monkeypatch) -> None:
+    text = "[[x/x, 1], [0, 1]]"
+    assert parse_safe_matrix_command(text) == parse_safe_matrix_command("[[1, 1], [0, 1]]")
+
+    def broken(*_args):
+        raise ValueError("cannot be determined")
+
+    monkeypatch.setattr(matrices, "node_restrictions", broken)
+    command = parse_safe_matrix_command(text)
+    assert command.restrictions is None  # unknown is not the same as "none"
+    assert command.matrix == ImmutableMatrix([[1, 1], [0, 1]])
+
+
+def test_metadata_costs_no_tokens() -> None:
+    """5 tokens per entry x/x... plus separators are counted once: the limit stays where it was."""
+    entry = "+".join(["x/x"] * 25)  # 25 * 3 + 24 = 99 tokens
+    text = f"[[{entry}, {entry}, {entry}]]"  # 297 tokens, and 1 for the matrix itself
+    assert len(parse_safe_matrix_command(text, ParserLimits(max_tokens=298)).restrictions) == 1
+    with pytest.raises(LimitExceededError):
+        parse_safe_matrix_command(text, ParserLimits(max_tokens=297))
+
+
+def test_source_keeps_the_operands() -> None:
+    command = parse_safe_matrix_command("[[1, 2]] * [3; 4]")
+    assert [matrix for _, matrix in command.source.literals] == [ImmutableMatrix([[1, 2]]), ImmutableMatrix([3, 4])]
+    system = parse_safe_matrix_command("[[1, 2], [3, 4]] x = [5, 6]")
+    assert system.rhs_source.literals[0][1] == ImmutableMatrix([5, 6])

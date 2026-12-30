@@ -16,6 +16,9 @@ contains primes (the tokenizer never produces primes, so user names cannot colli
 safe grammar parses the result. The AST is then evaluated here with an allowlist of matrix
 operations; placeholder-free sub-trees are scalars and go through the safe builder.
 
+Metadata for verification (``restrictions``, ``source``) is collected on the way and changes neither
+the accepted inputs nor the values: SymPy cancels x/x and matrix arithmetic hides its operands.
+
 Before every matrix operation the size of the result is estimated from the operands (number
 digits, exponents, expression nodes, dimensions) and checked against the limits below; the real
 result is checked again afterwards. Nothing is evaluated, exec'd or parsed with parse_expr.
@@ -27,13 +30,13 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from sympy import Expr, Float, ImmutableMatrix, Integer, Symbol, nan, oo, preorder_traversal, zoo
 
 from mathbridge.parser import grammar as g
-from mathbridge.parser.builder import build
+from mathbridge.parser.builder import DomainRestriction, build, node_restrictions
 from mathbridge.parser.limits import (
     DEFAULT_LIMITS,
     LimitExceededError,
@@ -98,6 +101,14 @@ class MatrixDimensionError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class MatrixSource:
+    """A matrix expression as written: the syntax tree, with a placeholder symbol for every literal."""
+
+    node: g.Node
+    literals: tuple[tuple[str, ImmutableMatrix], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class SafeMatrixCommand:
     """A parsed matrix input. ImmutableMatrix and tuples keep the result immutable."""
 
@@ -105,6 +116,11 @@ class SafeMatrixCommand:
     matrix: ImmutableMatrix  # the operand (for "arithmetic" the evaluated result)
     rhs: ImmutableMatrix | None = None  # solve_linear: column vector b
     variable: Symbol | None = None  # solve_linear: name of the unknown vector (unknowns x1, x2, ...)
+    # Metadata, not part of equality. restrictions: where the entries and scalars as written are
+    # undefined; None if that could not be determined.
+    restrictions: tuple[DomainRestriction, ...] | None = field(default=None, compare=False, repr=False)
+    source: MatrixSource | None = field(default=None, compare=False, repr=False)      # of ``matrix``
+    rhs_source: MatrixSource | None = field(default=None, compare=False, repr=False)  # of ``rhs``
 
 
 def looks_like_matrix_input(text: str) -> bool:
@@ -386,16 +402,43 @@ class _TokenBudget:
         check_token_count(self._used, self._limits)
 
 
-def _parse_entry(text: str, limits: ParserLimits, budget: _TokenBudget) -> Expr:
+class _Domain:
+    """Restrictions of all entries and scalars of one input. One object per call, never shared."""
+
+    __slots__ = ("_found", "_limits")
+
+    def __init__(self, limits: ParserLimits) -> None:
+        self._limits = limits
+        self._found: dict[DomainRestriction, None] | None = {}  # ordered set; None: unknown
+
+    def add(self, node: g.Node) -> None:
+        if self._found is None:
+            return
+        try:
+            self._found.update(dict.fromkeys(node_restrictions(node, self._limits)))
+        except (ArithmeticError, TypeError, ValueError):  # ValueError: also the parser's own errors
+            self._found = None  # the input was accepted already: metadata must not reject it
+
+    def add_divisor(self, scalar: Expr) -> None:
+        if self._found is not None and not (scalar.is_number and scalar.is_zero is False):
+            self._found[DomainRestriction(scalar)] = None
+
+    def restrictions(self) -> tuple[DomainRestriction, ...] | None:
+        return None if self._found is None else tuple(self._found)
+
+
+def _parse_entry(text: str, limits: ParserLimits, budget: _TokenBudget, domain: _Domain) -> Expr:
     tokens = tokenize(text, limits)
     budget.spend(len(tokens) - 1)  # before the entry is parsed or built
     node = g.parse_expression_tokens(tokens, limits)
     check_constant_sizes(node, limits)
-    return build(node, limits)
+    entry = build(node, limits)
+    domain.add(node)
+    return entry
 
 
 def _parse_literal(
-    literal: str, offset: int, limits: ParserLimits, budget: _TokenBudget, allow_vector: bool = False
+    literal: str, offset: int, limits: ParserLimits, budget: _TokenBudget, domain: _Domain, allow_vector: bool = False
 ) -> ImmutableMatrix:
     rows = _rows_of(literal, offset, allow_vector)
     width = len(rows[0])
@@ -405,7 +448,7 @@ def _parse_literal(
         raise LimitExceededError(
             "max_matrix_size", f"A matrix can be at most {MAX_NUMERIC_SIZE}×{MAX_NUMERIC_SIZE} (this one is {len(rows)}×{width})."
         )
-    matrix = ImmutableMatrix([[_parse_entry(entry, limits, budget) for entry, _ in row] for row in rows])
+    matrix = ImmutableMatrix([[_parse_entry(entry, limits, budget, domain) for entry, _ in row] for row in rows])
     _matrix_value(matrix, limits)  # size limit for symbolic matrices, complexity, finiteness
     return matrix
 
@@ -419,7 +462,7 @@ def _placeholder(index: int) -> str:
 
 
 def _tokens_and_literals(
-    text: str, offset: int, limits: ParserLimits, budget: _TokenBudget
+    text: str, offset: int, limits: ParserLimits, budget: _TokenBudget, domain: _Domain
 ) -> tuple[tuple[Token, ...], dict[str, ImmutableMatrix]]:
     tokens: list[Token] = []
     literals: dict[str, ImmutableMatrix] = {}
@@ -449,7 +492,7 @@ def _tokens_and_literals(
             raise LimitExceededError("max_matrix_literals", f"At most {MAX_MATRIX_LITERALS} matrices are allowed in one input.")
         add_chunk(text[start:index], start)
         name = _placeholder(len(literals))
-        literals[name] = _parse_literal(text[index:close + 1], offset + index, limits, budget)
+        literals[name] = _parse_literal(text[index:close + 1], offset + index, limits, budget, domain)
         tokens.append(Token(SYMBOL, name, offset + index))
         index = start = close + 1
     add_chunk(text[start:], start)
@@ -458,36 +501,42 @@ def _tokens_and_literals(
     return tuple(tokens), literals
 
 
-def _has_placeholder(node: g.Node) -> bool:
+def has_placeholder(node: g.Node) -> bool:
     if isinstance(node, g.Symbol):
         return node.name.startswith(_PLACEHOLDER_BASE + "'")
     if isinstance(node, (g.Number, g.Constant)):
         return False
     if isinstance(node, (g.Negate, g.Factorial)):
-        return _has_placeholder(node.operand)
+        return has_placeholder(node.operand)
     if isinstance(node, g.Sum):
-        return _has_placeholder(node.first) or any(_has_placeholder(term) for _, term in node.rest)
+        return has_placeholder(node.first) or any(has_placeholder(term) for _, term in node.rest)
     if isinstance(node, g.Product):
-        return _has_placeholder(node.first) or any(_has_placeholder(factor) for _, factor, _ in node.rest)
+        return has_placeholder(node.first) or any(has_placeholder(factor) for _, factor, _ in node.rest)
     if isinstance(node, g.Power):
-        return _has_placeholder(node.base) or _has_placeholder(node.exponent)
+        return has_placeholder(node.base) or has_placeholder(node.exponent)
     if isinstance(node, g.Call):
-        return any(_has_placeholder(argument) for argument in node.args)
+        return any(has_placeholder(argument) for argument in node.args)
     raise TypeError(f"Unknown AST node: {type(node).__name__}")
 
 
 class _Evaluator:
     """One evaluator per input: holds the literals of that input and the limits, nothing shared."""
 
-    def __init__(self, literals: dict[str, ImmutableMatrix], limits: ParserLimits) -> None:
+    def __init__(self, literals: dict[str, ImmutableMatrix], limits: ParserLimits, domain: _Domain) -> None:
         self._literals = MappingProxyType(dict(literals))
         self._limits = limits
+        self._domain = domain
+
+    def source(self, node: g.Node) -> MatrixSource:
+        return MatrixSource(node, tuple(self._literals.items()))
 
     def evaluate(self, node: g.Node) -> _Value:
         limits = self._limits
-        if not _has_placeholder(node):
+        if not has_placeholder(node):
             check_constant_sizes(node, limits)
-            return _scalar_value(build(node, limits), limits)
+            value = _scalar_value(build(node, limits), limits)
+            self._domain.add(node)
+            return value
         if isinstance(node, g.Symbol):
             return _matrix_value(self._literals[node.name], limits)
         if isinstance(node, g.Negate):
@@ -503,6 +552,8 @@ class _Evaluator:
                 right = self.evaluate(factor)
                 if implicit and (value.matrix is not None or right.matrix is not None):
                     raise AmbiguousNotationError("Write '*' between a matrix and what it multiplies, e.g. 2*[[1, 2]]")
+                if operator == "/" and right.scalar is not None:
+                    self._domain.add_divisor(right.scalar)
                 value = _multiply(value, right, limits) if operator == "*" else _divide(value, right, limits)
             return value
         if isinstance(node, g.Power):
@@ -510,7 +561,7 @@ class _Evaluator:
         raise MathSyntaxError("Functions and factorials of matrices are not supported")
 
     def _power(self, node: g.Power) -> _Value:
-        if _has_placeholder(node.exponent):
+        if has_placeholder(node.exponent):
             raise MathSyntaxError("A matrix cannot be used as an exponent")
         base = self.evaluate(node.base)
         if base.matrix is None:  # placeholder only in the exponent was rejected above
@@ -527,21 +578,25 @@ class _Evaluator:
         return _power(base, int(exponent), self._limits)
 
 
-def _expression_ast(text: str, offset: int, limits: ParserLimits, budget: _TokenBudget) -> tuple[g.Node, _Evaluator]:
+def _expression_ast(
+    text: str, offset: int, limits: ParserLimits, budget: _TokenBudget, domain: _Domain
+) -> tuple[g.Node, _Evaluator]:
     if not text.strip(" \t"):
         raise MathSyntaxError("Expected a matrix expression", offset)
-    tokens, literals = _tokens_and_literals(text, offset, limits, budget)
+    tokens, literals = _tokens_and_literals(text, offset, limits, budget, domain)
     if not literals:
         raise MathSyntaxError("No matrix found; write matrices as [[1, 2], [3, 4]] or [1, 2; 3, 4]", offset)
-    return g.parse_expression_tokens(tokens, limits), _Evaluator(literals, limits)
+    return g.parse_expression_tokens(tokens, limits), _Evaluator(literals, limits, domain)
 
 
-def _matrix_expression(text: str, offset: int, limits: ParserLimits, budget: _TokenBudget) -> ImmutableMatrix:
-    node, evaluator = _expression_ast(text, offset, limits, budget)
+def _matrix_expression(
+    text: str, offset: int, limits: ParserLimits, budget: _TokenBudget, domain: _Domain
+) -> tuple[ImmutableMatrix, MatrixSource]:
+    node, evaluator = _expression_ast(text, offset, limits, budget, domain)
     value = evaluator.evaluate(node)
     if value.matrix is None:
         raise MathSyntaxError("Expected a matrix, but this expression is a scalar", offset)
-    return value.matrix
+    return value.matrix, evaluator.source(node)
 
 
 # ---------------------------------------------------------------------------
@@ -563,7 +618,9 @@ def _flat_vector(text: str) -> bool:
     )
 
 
-def _linear_system(body: str, offset: int, limits: ParserLimits, budget: _TokenBudget) -> SafeMatrixCommand:
+def _linear_system(
+    body: str, offset: int, limits: ParserLimits, budget: _TokenBudget, domain: _Domain
+) -> SafeMatrixCommand:
     lhs, rhs = body.split("=", 1)
     rhs_offset = offset + len(lhs) + 1
     head = lhs.rstrip(" \t")
@@ -576,13 +633,15 @@ def _linear_system(body: str, offset: int, limits: ParserLimits, budget: _TokenB
     head = head[:-1].rstrip(" \t")
     if head.endswith("*"):
         head = head[:-1]
-    matrix = _matrix_expression(head, offset, limits, budget)
+    matrix, source = _matrix_expression(head, offset, limits, budget, domain)
 
     if _flat_vector(rhs):
         start = rhs_offset + rhs.index("[")
-        rhs_matrix = _parse_literal(rhs.strip(" \t"), start, limits, budget, allow_vector=True)
+        rhs_matrix = _parse_literal(rhs.strip(" \t"), start, limits, budget, domain, allow_vector=True)
+        name = _placeholder(0)
+        rhs_source = MatrixSource(g.Symbol(name), ((name, rhs_matrix),))
     else:
-        rhs_matrix = _matrix_expression(rhs, rhs_offset, limits, budget)
+        rhs_matrix, rhs_source = _matrix_expression(rhs, rhs_offset, limits, budget, domain)
     if rhs_matrix.cols != 1:
         raise MatrixDimensionError(f"b must be a column vector (got {rhs_matrix.rows}×{rhs_matrix.cols}).")
     if rhs_matrix.rows != matrix.rows:
@@ -593,7 +652,10 @@ def _linear_system(body: str, offset: int, limits: ParserLimits, budget: _TokenB
         raise AmbiguousNotationError(
             f"The unknowns are named {letter}1, {letter}2, ...; do not use '{letter}' or those names inside A or b"
         )
-    return SafeMatrixCommand("solve_linear", matrix, rhs=rhs_matrix, variable=Symbol(letter))
+    return SafeMatrixCommand(
+        "solve_linear", matrix, rhs=rhs_matrix, variable=Symbol(letter),
+        restrictions=domain.restrictions(), source=source, rhs_source=rhs_source,
+    )
 
 
 def parse_safe_matrix_command(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> SafeMatrixCommand:
@@ -608,32 +670,38 @@ def parse_safe_matrix_command(text: str, limits: ParserLimits = DEFAULT_LIMITS) 
     if not body:
         raise MathSyntaxError("Please enter a matrix.")
     budget = _TokenBudget(limits)
+    domain = _Domain(limits)
 
     if "=" in body:
         if body.count("=") > 1:
             raise MathSyntaxError("Only one '=' is allowed in a matrix equation", offset + body.index("=", body.index("=") + 1))
         solve = _SOLVE_RE.match(body)
         start = solve.end() if solve else 0
-        return _linear_system(body[start:], offset + start, limits, budget)
+        return _linear_system(body[start:], offset + start, limits, budget, domain)
 
     command = _COMMAND_RE.match(body)
     if command:
         operation = _COMMAND_OPERATION[" ".join(command.group(1).lower().split())]
-        matrix = _matrix_expression(body[command.end():], offset + command.end(), limits, budget)
+        matrix, source = _matrix_expression(body[command.end():], offset + command.end(), limits, budget, domain)
         _require_square(operation, matrix)
-        return SafeMatrixCommand(operation, matrix)
+        return SafeMatrixCommand(operation, matrix, restrictions=domain.restrictions(), source=source)
 
-    node, evaluator = _expression_ast(body, offset, limits, budget)
+    node, evaluator = _expression_ast(body, offset, limits, budget, domain)
     if (
         isinstance(node, g.Power) and isinstance(node.exponent, g.Symbol) and node.exponent.name == _TRANSPOSE
-        and isinstance(node.base, g.Symbol) and _has_placeholder(node.base)
+        and isinstance(node.base, g.Symbol) and has_placeholder(node.base)
     ):
-        return SafeMatrixCommand("transpose", evaluator.evaluate(node.base).matrix)
+        matrix = evaluator.evaluate(node.base).matrix
+        return SafeMatrixCommand(
+            "transpose", matrix, restrictions=domain.restrictions(), source=evaluator.source(node.base)
+        )
     value = evaluator.evaluate(node)
     if value.matrix is None:
         raise MathSyntaxError("Expected a matrix, but this expression is a scalar", offset)
     operation = "inspect" if isinstance(node, g.Symbol) else "arithmetic"
-    return SafeMatrixCommand(operation, value.matrix)
+    return SafeMatrixCommand(
+        operation, value.matrix, restrictions=domain.restrictions(), source=evaluator.source(node)
+    )
 
 
 def parse_safe_matrix(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> ImmutableMatrix:
@@ -643,4 +711,4 @@ def parse_safe_matrix(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> Immut
         raise MathSyntaxError("Input must be text.")
     text = str.__str__(text)
     check_input_length(text, limits)
-    return _matrix_expression(text, 0, limits, _TokenBudget(limits))
+    return _matrix_expression(text, 0, limits, _TokenBudget(limits), _Domain(limits))[0]

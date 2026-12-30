@@ -13,12 +13,14 @@ Standalone: the application does not use this module yet (Task 02B-2, step 2).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sympy import Derivative, Expr, Function, Rational, Symbol, nan, oo, zoo
 
 from mathbridge.parser import grammar as g
-from mathbridge.parser.builder import build, parse_safe_expression
+from mathbridge.parser.builder import (
+    DomainRestriction, build, node_restrictions, parse_domain_restrictions, parse_safe_expression,
+)
 from mathbridge.parser.limits import (
     DEFAULT_LIMITS,
     LimitExceededError,
@@ -78,6 +80,9 @@ class SafeODE:
     variable: Symbol  # independent variable, e.g. x
     order: int
     initial_conditions: tuple[InitialCondition, ...] = ()
+    # Where the equation or a condition as written is undefined, in terms of x, y(x) and its derivatives,
+    # before SymPy cancels anything (y' = x*y/x). None: not determined. Metadata: not part of equality.
+    restrictions: tuple[DomainRestriction, ...] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,6 +233,21 @@ def _initial_condition(text: str, name: str) -> tuple[int, str, str]:
     return order, text[head.end():close], rest[1:]
 
 
+def _restrictions(
+    nodes: tuple[g.Node, ...], replacements: dict[Expr, Expr], texts: list[str], limits: ParserLimits
+) -> tuple[DomainRestriction, ...] | None:
+    """For input that was accepted already: a failure here must not reject it."""
+    try:
+        found = [
+            DomainRestriction(item.base.xreplace(replacements), item.exponent and item.exponent.xreplace(replacements))
+            for node in nodes for item in node_restrictions(node, limits)
+        ]
+        found.extend(item for text in texts for item in parse_domain_restrictions(text.strip(" \t"), limits))
+    except (ArithmeticError, TypeError, ValueError):  # ValueError: also the parser's own errors
+        return None
+    return tuple(dict.fromkeys(found))
+
+
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
@@ -312,6 +332,7 @@ def parse_safe_ode(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> SafeODE:
     order = max(len(p) - len(name) for p in placeholders)
 
     conditions: list[InitialCondition] = []
+    condition_texts: list[str] = []
     seen = set()
     forbidden = {Symbol(name), variable}
     if inferred:  # the variable was not written down: x or t in a condition would be unclear
@@ -334,5 +355,7 @@ def parse_safe_ode(text: str, limits: ParserLimits = DEFAULT_LIMITS) -> SafeODE:
             raise MathSyntaxError("The same initial condition is given twice")
         seen.add(key)
         conditions.append(InitialCondition(ic_order, point, value))
+        condition_texts.extend((point_text, value_text))
 
-    return SafeODE(lhs, rhs, function, variable, order, tuple(conditions))
+    restrictions = _restrictions((lhs_node, rhs_node), replacements, condition_texts, limits)
+    return SafeODE(lhs, rhs, function, variable, order, tuple(conditions), restrictions)

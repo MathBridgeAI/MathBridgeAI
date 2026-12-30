@@ -347,6 +347,11 @@ def run_with(prelude: str, job: str, text: str, limits: ExecutionLimits | None =
         ("solve_latex", r"\begin{pmatrix} 7919 & 2 \\ 3 & 4 \end{pmatrix}"),
         ("solve_latex", r"y'' + 7919 y = 0"),
         ("solve_latex", r"x^2 = 7919"),
+        # Equation checks and certificates: parameters, excluded roots, CRootOf, linear systems
+        ("solve_text", "solve a*q7^2 + 7919*q7 + c = 0 for q7"),
+        ("solve_text", "solve (q7^2 - 1)/(q7 - 1) = 2"),
+        ("solve_text", "solve (q7^2 - 2)*(q7^5 - q7 - 1) = 0"),
+        ("solve_text", "solve a*q7 + y = 7919, q7 + y = 2 for q7, y"),
     ],
 )
 def test_no_legacy_parser_or_dynamic_code_from_input(job: str, text: str) -> None:
@@ -438,7 +443,8 @@ def test_oversized_answer_is_refused() -> None:
     # A 4x4 symbolic inverse needs about 9500 characters; the parent accepts 1 KiB here.
     text = "inv [[a, b, c, d], [f, g, h, k], [l, m, n, p], [q, r, s, t]]"
     small = run_job("solve_text", text, ExecutionLimits(max_response_bytes=1024))
-    assert (small.status, small.message) == (S.INTERNAL_ERROR, FIXED_ERRORS[S.INTERNAL_ERROR][1])
+    assert (small.status, small.code) == (S.INPUT_ERROR, "limit_exceeded")
+    assert "max_answer_size" in small.message
     assert run_job("solve_text", text).status is S.OK
 
 

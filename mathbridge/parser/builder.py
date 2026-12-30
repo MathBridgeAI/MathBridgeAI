@@ -264,7 +264,8 @@ _FUNCTION_ZEROS = MappingProxyType({
 })
 
 
-def _restrictions(node: g.Node, limits: ParserLimits) -> tuple[DomainRestriction, ...]:
+def node_restrictions(node: g.Node, limits: ParserLimits) -> tuple[DomainRestriction, ...]:
+    """Restrictions of one checked syntax tree, before SymPy cancels anything."""
     found: dict[DomainRestriction, None] = {}  # ordered set
 
     def require(base: Expr, exponent: Expr | None = None) -> None:
@@ -309,4 +310,4 @@ def parse_domain_restrictions(text: str, limits: ParserLimits = DEFAULT_LIMITS) 
     nodes = g.parse_equation_ast(text, limits) if "=" in text else (g.parse_expression_ast(text, limits),)
     for node in nodes:
         check_constant_sizes(node, limits)
-    return tuple(dict.fromkeys(item for node in nodes for item in _restrictions(node, limits)))
+    return tuple(dict.fromkeys(item for node in nodes for item in node_restrictions(node, limits)))
