@@ -29,6 +29,7 @@ from sympy.core.relational import Relational
 from sympy.polys.polyerrors import BasePolynomialError
 
 from mathbridge.execution.solver_errors import UnsupportedProblemError
+from mathbridge.parser.builder import DomainRestriction
 from mathbridge.solver.basic_solver import match_exp_cancellation, safe_real_integrate
 
 Branch = tuple[Expr, object]  # (value, condition)
@@ -42,7 +43,7 @@ _POLES = {tan: cos, sec: cos, cot: sin, csc: sin, tanh: cosh, sech: cosh, coth: 
 class IntegralResult:
     status: str
     value: Expr
-    conditions: list[str] = field(default_factory=list)
+    conditions: list[str | DomainRestriction] = field(default_factory=list)  # shown with ``str``
 
 
 # ---------------------------------------------------------------------------
@@ -110,7 +111,9 @@ def _join(branches: list[Branch], otherwise: Expr | None) -> Expr:
     return Piecewise(*merged, evaluate=False)
 
 
-def _parameter_denominators(branches: list[Branch], variables: set[Symbol], logarithms: bool = True) -> list[str]:
+def _parameter_denominators(
+    branches: list[Branch], variables: set[Symbol], logarithms: bool = True
+) -> list[DomainRestriction]:
     """``a != 0`` for an unconditional value such as log(a)/a."""
     if len(branches) != 1:
         return []
@@ -119,7 +122,7 @@ def _parameter_denominators(branches: list[Branch], variables: set[Symbol], loga
     if logarithms:
         bases |= {f.args[0] for f in value.atoms(log)}
     bases = {b for b in bases if b.free_symbols and not b.free_symbols & variables}
-    return [f"{base} != 0" for base in sorted(bases, key=str)]
+    return [DomainRestriction(base) for base in sorted(bases, key=str)]
 
 
 def _measure_zero_exception(condition, variables: set[Symbol]) -> bool:
@@ -398,7 +401,7 @@ def definite(expr: Expr, limits: list[Limits]) -> IntegralResult:
     unresolved = {"integral", "undefined"} if len(branches) > 1 else {"integral"}
     branches = [(original if _kind(v) in unresolved else v.xreplace(back), c.xreplace(back)) for v, c in branches]
     # Path conditions already cover logarithms such as log(1 - a) - log(-a).
-    conditions.extend(_parameter_denominators(branches, set(), logarithms=not conditions))
+    conditions.extend(map(str, _parameter_denominators(branches, set(), logarithms=not conditions)))
     status = _status(branches, conditions)
     if status == "no_closed_form":
         return IntegralResult(status, original)
@@ -431,7 +434,7 @@ def indefinite(expr: Expr, variables: tuple[Symbol, ...]) -> IntegralResult:
             if condition != S.true and condition.free_symbols & later:
                 if not _measure_zero_exception(condition, later):
                     raise UnsupportedProblemError("A case distinction depends on another variable")
-                conditions.extend(f"{p.lhs} != {p.rhs}" for p in sorted(condition.atoms(Ne), key=str))
+                conditions.extend(DomainRestriction(p.lhs - p.rhs) for p in sorted(condition.atoms(Ne), key=str))
                 branches = [*branches[:index], (value, S.true)]
                 break
         if len(branches) > MAX_BRANCHES:

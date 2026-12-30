@@ -15,7 +15,8 @@ Order of work (``main``):
 1. Reserve the protocol channel: duplicate fd 1 privately, point fd 1 and fd 2 at /dev/null.
    Accidental ``print``/C-level writes and tracebacks never reach the parent.
 2. Signals: SIGINT back to the default action (terminate, no KeyboardInterrupt handling),
-   SIGXFSZ ignored (file writes over the limit fail with EFBIG instead of killing the worker).
+   SIGXFSZ ignored (file writes over the limit fail with EFBIG instead of killing the worker),
+   SIGALRM ignored (required by ``soft_deadline``: a late alarm must not kill the worker).
 3. Baseline resource limits, before the request is read: RLIMIT_CORE 0, RLIMIT_FSIZE 0 (the
    worker writes no files), RLIMIT_NOFILE 64, RLIMIT_CPU at the protocol maximum, and on Linux
    RLIMIT_AS at the protocol maximum. Any failure → fixed INTERNAL_ERROR, nothing is run.
@@ -27,8 +28,9 @@ Order of work (``main``):
 7. Run the job; map the result or exception to a response (see ``_run``); write it; exit with
    ``os._exit`` so lingering threads or atexit handlers cannot keep the worker alive.
 
-Only this module, the protocol and the standard library are imported before step 6; expensive
-modules (SymPy, the parser) are imported by jobs, after all limits are applied.
+Only this module, the protocol, ``response_budget``, ``soft_deadline`` and the standard library are
+imported before step 6; expensive modules (SymPy, the parser) are imported by jobs, after all
+limits are applied.
 
 Request limits are trusted parent configuration: the parent must never let public users choose
 them. RLIMIT_CPU counts the worker's whole CPU time, including interpreter start-up.
@@ -59,6 +61,7 @@ import signal
 import stat
 import sys
 import threading
+import time
 from pathlib import Path
 from types import MappingProxyType
 from typing import Callable, Mapping, NoReturn
@@ -68,6 +71,7 @@ try:
 except ImportError:  # not POSIX: the worker refuses to run jobs (fail closed)
     resource = None  # type: ignore[assignment]
 
+from mathbridge.execution import response_budget, soft_deadline
 from mathbridge.execution.protocol import (
     MAX_CPU_SECONDS,
     MAX_MEMORY_BYTES,
@@ -82,6 +86,8 @@ from mathbridge.execution.protocol import (
 )
 
 Job = Callable[[str], Mapping[str, str]]
+
+_STARTED = time.monotonic()  # in a worker process: a little after the parent's own clock started
 
 
 def _solve_text(text: str) -> Mapping[str, str]:
@@ -438,6 +444,9 @@ def _serve(jobs: Mapping[str, Job], protocol_fd: int) -> int:
     except _LimitSetupError:
         return _write_all(protocol_fd, _INTERNAL_RESPONSE)
 
+    # Only shortens optional work (verification); the parent's deadline is the real limit.
+    soft_deadline.set_wall_deadline(_STARTED + request.limits.wall_seconds)
+    response_budget.set_max_bytes(request.limits.max_response_bytes)
     response = _run(job, request.text, request.limits.max_response_bytes)
     return _write_all(protocol_fd, response)
 
@@ -480,6 +489,8 @@ def main(jobs: Mapping[str, Job], lifeline_fd: int | None = None) -> NoReturn:
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     if hasattr(signal, "SIGXFSZ"):
         signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    if hasattr(signal, "SIGALRM"):
+        signal.signal(signal.SIGALRM, signal.SIG_IGN)
     try:
         code = _serve(jobs, protocol_fd)
     except Exception:  # a defect in the worker itself: fixed response, no details

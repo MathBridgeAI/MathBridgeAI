@@ -6,6 +6,7 @@ worker. Expected values are derived by hand or by plain numeric quadrature writt
 
 import json
 import math
+import signal
 
 import pytest
 from sympy import Abs, Integer, Rational, Symbol
@@ -16,6 +17,14 @@ from mathbridge.execution.solver_jobs import solve_latex, solve_text
 from mathbridge.parser.builder import parse_domain_restrictions
 from mathbridge.parser.commands import parse_safe_command
 from mathbridge.parser.limits import LimitExceededError, UndefinedExpressionError
+
+
+@pytest.fixture(autouse=True)
+def signals_as_in_a_worker():
+    """Verification, and with it every completeness claim, needs an ignored SIGALRM."""
+    before = signal.signal(signal.SIGALRM, signal.SIG_IGN)
+    yield
+    signal.signal(signal.SIGALRM, before)
 
 
 def conditions(output: dict) -> list:

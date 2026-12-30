@@ -34,7 +34,7 @@ class Solutions:
     identity: bool = False
     items: list[Candidate] = field(default_factory=list)
     complete: bool = False
-    conditions: list[str] = field(default_factory=list)
+    conditions: list[DomainRestriction] = field(default_factory=list)
 
 
 def _numeric_size(value: Expr) -> Expr | None:
@@ -56,13 +56,13 @@ def _is_zero(value: Expr) -> bool | None:
     return True if value.has(Float) or simplify(value) == 0 else value.equals(0)
 
 
-def _check_restrictions_statically(restrictions: Restrictions) -> None:
+def check_restrictions_statically(restrictions: Restrictions) -> None:
     for item in restrictions:
         if item.exponent is None and _is_zero(item.base):
             raise UndefinedExpressionError("A denominator is identically zero.")
 
 
-def _admissible(candidate: Candidate, restrictions: Restrictions) -> list[str] | None:
+def _admissible(candidate: Candidate, restrictions: Restrictions) -> list[DomainRestriction] | None:
     """None if the original input is undefined at ``candidate``, else the remaining conditions."""
     conditions = []
     for item in restrictions:
@@ -80,7 +80,7 @@ def _admissible(candidate: Candidate, restrictions: Restrictions) -> list[str] |
             if positive is None:
                 raise UnsupportedProblemError("Could not decide whether a power of zero is defined")
         elif base.free_symbols:
-            conditions.append(str(DomainRestriction(simplify(base), exponent)))
+            conditions.append(DomainRestriction(simplify(base), exponent))
     return conditions
 
 
@@ -112,7 +112,7 @@ def _numerator(lhs: Expr, rhs: Expr) -> Expr:
 
 
 def solve_equation(lhs: Expr, rhs: Expr, variable: Symbol, restrictions: Restrictions) -> Solutions:
-    _check_restrictions_statically(restrictions)
+    check_restrictions_statically(restrictions)
     residual = simplify(lhs - rhs)
     if residual.has(nan, zoo):
         raise UndefinedExpressionError("The equation is undefined.")
@@ -140,7 +140,7 @@ def solve_equation(lhs: Expr, rhs: Expr, variable: Symbol, restrictions: Restric
     leading = polynomial.LC()
     result = Solutions(complete=len(set(roots)) >= expected)
     if leading.free_symbols:  # for example a*x = b: nothing is claimed for a = 0
-        result.conditions.append(f"{leading} != 0")
+        result.conditions.append(DomainRestriction(leading))
     return _filter([{variable: root} for root in roots], [], restrictions, result)
 
 
@@ -160,14 +160,14 @@ def _linear_completeness(numerators: list[Expr], variables: tuple[Symbol, ...], 
     if determinant == 0:
         return False
     if determinant.free_symbols:
-        result.conditions.append(f"{determinant} != 0")
+        result.conditions.append(DomainRestriction(determinant))
     return True
 
 
 def solve_system(
     equations: tuple[tuple[Expr, Expr], ...], variables: tuple[Symbol, ...], restrictions: Restrictions
 ) -> Solutions:
-    _check_restrictions_statically(restrictions)
+    check_restrictions_statically(restrictions)
     remaining = [(lhs, rhs) for lhs, rhs in equations if simplify(lhs - rhs) != 0]
     if any((lhs - rhs).has(nan, zoo) for lhs, rhs in remaining):
         raise UndefinedExpressionError("The system is undefined.")

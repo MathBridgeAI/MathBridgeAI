@@ -543,6 +543,32 @@ def test_expensive_inputs_are_rejected_quickly_in_isolation() -> None:
         assert seconds < 1.0, (text[:60], seconds)
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("y' = x*y/x", ["x != 0"]),                                  # SymPy reads y' = y
+        ("y*y'/y = 1", ["y(x) != 0"]),
+        ("y' = y'/y' - 1", ["Derivative(y(x), x) != 0"]),
+        ("y' = sqrt(y) + ln(x)", ["x != 0"]),
+        ("y' = y, y(0/a) = b/b", ["a != 0", "b != 0"]),              # also in the initial condition
+        ("y'' + y = 0, y(0) = 1", []),
+    ],
+)
+def test_restrictions_survive_cancellation(text: str, expected: list) -> None:
+    assert sorted(map(str, parse_safe_ode(text).restrictions)) == expected
+
+
+def test_restrictions_do_not_change_equality_or_acceptance(monkeypatch) -> None:
+    assert parse_safe_ode("y' = x*y/x") == parse_safe_ode("y' = y")
+
+    def broken(*_args):
+        raise ValueError("cannot be determined")
+
+    monkeypatch.setattr(ode_module, "node_restrictions", broken)
+    ode = parse_safe_ode("y' = x*y/x")
+    assert ode.restrictions is None and ode == parse_safe_ode("y' = y")  # unknown is not the same as "none"
+
+
 def test_generated_odes_never_crash_or_hang() -> None:
     rng = random.Random(20261217)
     pieces = ["y", "y'", "y''", "y'''", "dy/dx", "d^2y/dx^2", "d2y/dt2", "y(x)", "y'(t)", "x", "t", "2",

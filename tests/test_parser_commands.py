@@ -400,3 +400,21 @@ def test_generated_commands_never_crash_or_hang() -> None:
     assert not any(o.startswith("UNEXPECTED") for o in outcomes), [r for r in results if r[1].startswith("UNEXPECTED")][:5]
     assert max(seconds for _, _, seconds in results) < 1.0
     assert "ok" in outcomes and "MathSyntaxError" in outcomes and "LimitExceededError" in outcomes
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("integrate x*y/y dx", ["y != 0"]),
+        ("integrate (x^2 - 1)/(x - 1)", ["x - 1 != 0"]),
+        ("double integrate x/x + 0*ln(y) dx dy", ["x != 0", "y != 0"]),
+        ("integrate x^2 dx", []),
+    ],
+)
+def test_integrand_restrictions_survive_cancellation(text: str, expected: list) -> None:
+    assert sorted(map(str, parse_safe_command(text).restrictions)) == expected
+
+
+def test_commands_without_metadata_say_so() -> None:
+    for text in ("integrate x/x dx from 0 to 1", "differentiate x/x + x wrt x", "limit x/x as x -> 0"):
+        assert parse_safe_command(text).restrictions is None  # unknown, not "none"
