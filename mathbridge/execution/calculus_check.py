@@ -42,7 +42,7 @@ _ENTIRE = (Add, Mul, Symbol, exp, sin, cos, sinh, cosh, erf)
 _REAL = (*_ENTIRE, tan, tanh)  # real for real arguments
 
 # Definitions, valid for all complex arguments.
-_QUOTIENTS = {
+QUOTIENTS = {
     sec: lambda u: 1 / cos(u), csc: lambda u: 1 / sin(u), cot: lambda u: cos(u) / sin(u),
     sech: lambda u: 1 / cosh(u), csch: lambda u: 1 / sinh(u), coth: lambda u: cosh(u) / sinh(u),
 }
@@ -67,18 +67,18 @@ def _exp(u: Expr) -> Expr:
     return (cos(pi * turns) + I * sin(pi * turns)) * exp(Add(*rest))
 
 
-def _rewritten(expr: Expr, rules: dict) -> Expr:
+def rewritten(expr: Expr, rules: dict) -> Expr:
     for function, rule in rules.items():
         expr = expr.replace(function, rule)
     return expr
 
 
-def _expect_zero(residual: Expr) -> None:
-    """Exponentials also relate sin(2*x) or cos(x + pi/4) to sin(x) and cos(x)."""
+def expect_identity(residual: Expr) -> None:
+    """``expect_zero``. Exponentials also relate sin(2*x) or cos(x + pi/4) to sin(x) and cos(x)."""
     try:
         expect_zero(residual)
     except Undecided:
-        exponentials = _rewritten(residual, _EXPONENTIALS)
+        exponentials = rewritten(residual, _EXPONENTIALS)
         if exponentials == residual:
             raise
         expect_zero(exponentials)
@@ -100,7 +100,7 @@ def _about_parameters(known: tuple[DomainRestriction, ...], variables: set[Symbo
     return tuple(item for item in known if item.exponent is None and not _depends(item, variables))
 
 
-def _is_entire(expr: Expr, variables: set[Symbol], known: tuple[DomainRestriction, ...]) -> bool:
+def is_entire(expr: Expr, variables: set[Symbol], known: tuple[DomainRestriction, ...]) -> bool:
     """``known``: conditions on parameters. a^x is entire only for a != 0."""
     for item in preorder_traversal(expr):
         if not item.free_symbols & variables or isinstance(item, _ENTIRE):
@@ -140,7 +140,7 @@ def check_antiderivative(claim: Claim) -> Verdict:
             raise Undecided(Reason.DOMAIN)
         conditions = Conditions(claim)
         try:
-            for value, given, excluded in _cases(answer, set(command.variables)):
+            for value, given, excluded in cases(answer, set(command.variables)):
                 try:
                     everywhere &= _check_case(command, value, given, excluded, conditions)
                 except Undecided as exc:  # a wrong case outweighs an undecided one
@@ -156,7 +156,7 @@ def check_antiderivative(claim: Claim) -> Verdict:
     return _verdict(Method.DIFFERENTIATION, conditions, everywhere)
 
 
-def _cases(answer: Expr, variables: set[Symbol]) -> Iterator[tuple[Expr, Assignment, tuple[DomainRestriction, ...]]]:
+def cases(answer: Expr, variables: set[Symbol]) -> Iterator[tuple[Expr, Assignment, tuple[DomainRestriction, ...]]]:
     """(value, parameter values, conditions) of every case. Only ``u != 0`` and ``u = 0`` are supported."""
     given: Assignment = {}
     excluded: tuple[DomainRestriction, ...] = ()
@@ -167,7 +167,7 @@ def _cases(answer: Expr, variables: set[Symbol]) -> Iterator[tuple[Expr, Assignm
         if not isinstance(condition, (Eq, Ne)) or condition.free_symbols & variables:
             break
         difference = substituted(condition.lhs - condition.rhs, given)
-        symbol, root = _only_zero(difference)
+        symbol, root = only_zero(difference)
         special = {**{key: old.xreplace({symbol: root}) for key, old in given.items()}, symbol: root}
         general = (*excluded, DomainRestriction(difference))
         if isinstance(condition, Ne):
@@ -179,7 +179,7 @@ def _cases(answer: Expr, variables: set[Symbol]) -> Iterator[tuple[Expr, Assignm
     raise Undecided(Reason.DOMAIN)
 
 
-def _only_zero(expr: Expr) -> tuple[Symbol, Expr]:
+def only_zero(expr: Expr) -> tuple[Symbol, Expr]:
     """(symbol, value) such that ``expr`` vanishes exactly where the symbol has this value."""
     if isinstance(expr, log):
         expr = expr.args[0] - 1
@@ -192,7 +192,7 @@ def _only_zero(expr: Expr) -> tuple[Symbol, Expr]:
     raise Undecided(Reason.DOMAIN)
 
 
-def _at(item: DomainRestriction, point: Assignment) -> DomainRestriction:
+def at_point(item: DomainRestriction, point: Assignment) -> DomainRestriction:
     exponent = None if item.exponent is None else substituted(item.exponent, point)
     if exponent is not None and exponent.is_Rational and exponent <= 0:
         exponent = None
@@ -203,13 +203,13 @@ def _check_case(command: SafeCommand, value: Expr, given: Assignment, excluded: 
                 conditions: Conditions) -> bool:
     """Is the identity global? Raises if it does not hold."""
     variables = set(command.variables)
-    restrictions = tuple(_at(item, given) for item in command.restrictions)
+    restrictions = tuple(at_point(item, given) for item in command.restrictions)
     own = copy(conditions)  # the same lists of assumptions, but its own stated conditions
-    own.stated = tuple(_at(item, given) for item in (*conditions.stated, *excluded))
+    own.stated = tuple(at_point(item, given) for item in (*conditions.stated, *excluded))
     if given and any(certainly(item.base, Zero.ZERO) for item in (*own.stated, *restrictions)):
         return True  # the input or the answer excludes this case
     own.grant(restrictions)
-    value, integrand = (_rewritten(substituted(expr, given), _QUOTIENTS) for expr in (value, command.expression))
+    value, integrand = (rewritten(substituted(expr, given), QUOTIENTS) for expr in (value, command.expression))
     _supported(value)
     derivative = value
     for variable in command.variables:
@@ -219,12 +219,12 @@ def _check_case(command: SafeCommand, value: Expr, given: Assignment, excluded: 
         own.require_defined(value, derivative)
     except Undecided as exc:
         doubt = exc
-    _expect_zero(derivative - integrand)
+    expect_identity(derivative - integrand)
     if doubt is not None:
         raise doubt
     needed = [*restrictions, *map(DomainRestriction, (*requirements(value), *requirements(derivative)))]
     known = _about_parameters(own.known(), variables)
-    return all(_is_entire(e, variables, known) for e in (value, integrand)) and _holds_everywhere(
+    return all(is_entire(e, variables, known) for e in (value, integrand)) and _holds_everywhere(
         needed, variables, known)
 
 
@@ -263,7 +263,7 @@ def _check_solution(ode: SafeODE, solution: Expr, conditions: Conditions) -> boo
     """Is it a solution for every value of the variable? Raises if it is none."""
     if not isinstance(solution, Expr):  # implicit: F(x, y) = 0
         raise Undecided(Reason.UNDECIDED)
-    derivatives = [_rewritten(solution, _QUOTIENTS)]
+    derivatives = [rewritten(solution, QUOTIENTS)]
     _supported(derivatives[0])
     for _ in range(ode.order):
         derivatives.append(derivatives[-1].diff(ode.variable))
@@ -274,7 +274,7 @@ def _check_solution(ode: SafeODE, solution: Expr, conditions: Conditions) -> boo
     doubt = None
     try:
         conditions.require_defined(*derivatives)
-        restrictions = [_at(item, values) for item in ode.restrictions]
+        restrictions = [at_point(item, values) for item in ode.restrictions]
     except Undecided as exc:
         doubt, restrictions = exc, []
     for item in restrictions:
@@ -282,8 +282,8 @@ def _check_solution(ode: SafeODE, solution: Expr, conditions: Conditions) -> boo
             conditions.require(item.base, item.exponent)
         except Undecided as exc:
             doubt = doubt or exc
-    lhs, rhs = (_rewritten(substituted(side, values), _QUOTIENTS) for side in (ode.lhs, ode.rhs))
-    for check in (lambda: _expect_zero(lhs - rhs),
+    lhs, rhs = (rewritten(substituted(side, values), QUOTIENTS) for side in (ode.lhs, ode.rhs))
+    for check in (lambda: expect_identity(lhs - rhs),
                   *(lambda item=item: _check_value(ode, derivatives[item.order], item) for item in
                     ode.initial_conditions)):
         try:
@@ -297,7 +297,7 @@ def _check_solution(ode: SafeODE, solution: Expr, conditions: Conditions) -> boo
     needed = [*restrictions, *(DomainRestriction(base) for d in derivatives for base in requirements(d))]
     functions = [*derivatives, lhs, rhs]
     known = _about_parameters(conditions.known(), variables)
-    everywhere = all(_is_entire(e, variables, known) for e in functions) and _holds_everywhere(
+    everywhere = all(is_entire(e, variables, known) for e in functions) and _holds_everywhere(
         needed, variables, known)
     points = [item.point for item in ode.initial_conditions]
     if not everywhere:
@@ -309,7 +309,7 @@ def _check_solution(ode: SafeODE, solution: Expr, conditions: Conditions) -> boo
 
 
 def _check_value(ode: SafeODE, function: Expr, condition: InitialCondition) -> None:
-    _expect_zero(substituted(function, {ode.variable: condition.point}) - condition.value)
+    expect_identity(substituted(function, {ode.variable: condition.point}) - condition.value)
 
 
 def _require_regular(
@@ -321,7 +321,7 @@ def _require_regular(
     real for real x stays on one side of zero as long as it does not vanish."""
     (variable, point), = at.items()
     try:
-        for item in (_at(item, at) for item in needed):
+        for item in (at_point(item, at) for item in needed):
             conditions.require(item.base, item.exponent)
     except Disproven:
         raise Undecided(Reason.DOMAIN) from None
@@ -351,7 +351,7 @@ def certify_ode(claim: Claim) -> bool:
     if len(claim.candidates) != 1 or any(_mentions(item, ode) for item in ode.restrictions) or not (
             _holds_everywhere(list(ode.restrictions), {ode.variable}, given)):
         return False
-    solution = _rewritten(claim.candidates[0], _QUOTIENTS)
+    solution = rewritten(claim.candidates[0], QUOTIENTS)
     try:
         return _is_linear(ode, given) and (
             _is_initial_value_problem(ode) if ode.initial_conditions else _is_general(ode, solution, given))
@@ -359,13 +359,18 @@ def certify_ode(claim: Claim) -> bool:
         return False
 
 
-def _is_linear(ode: SafeODE, given: tuple[DomainRestriction, ...]) -> bool:
-    """With entire coefficients and a leading coefficient that never vanishes."""
+def ode_coefficients(ode: SafeODE) -> tuple[Expr, dict[tuple[int, ...], Expr] | None]:
+    """lhs - rhs with symbols for y, y', ..., and its numerator as a polynomial in them."""
     unknowns = [Symbol(ode.function.func.__name__ + "'" * k) for k in range(ode.order + 1)]  # not a possible input
     values = {Derivative(ode.function, (ode.variable, k)): unknowns[k] for k in range(1, ode.order + 1)}
     equation = (ode.lhs - ode.rhs).xreplace({**values, ode.function: unknowns[0]})
-    found = numerator_coefficients(equation, unknowns)
-    if not found or not _is_entire(equation, {ode.variable}, given) or any(sum(place) > 1 for place in found):
+    return equation, numerator_coefficients(equation, unknowns)
+
+
+def _is_linear(ode: SafeODE, given: tuple[DomainRestriction, ...]) -> bool:
+    """With entire coefficients and a leading coefficient that never vanishes."""
+    equation, found = ode_coefficients(ode)
+    if not found or not is_entire(equation, {ode.variable}, given) or any(sum(place) > 1 for place in found):
         return False
     leading = found.get((0,) * ode.order + (1,), Integer(0))
     return leading != 0 and implied(leading, given)
@@ -380,7 +385,7 @@ def _is_initial_value_problem(ode: SafeODE) -> bool:
 def _is_general(ode: SafeODE, solution: Expr, given: tuple[DomainRestriction, ...]) -> bool:
     """n constants with independent coefficients: their Wronskian at x = 0 is not zero."""
     constants = sorted(solution.free_symbols - ode.lhs.free_symbols - ode.rhs.free_symbols - {ode.variable}, key=str)
-    if len(constants) != ode.order or not _is_entire(solution, {ode.variable}, given):
+    if len(constants) != ode.order or not is_entire(solution, {ode.variable}, given):
         return False
     row = [solution.diff(constant) for constant in constants]
     if any(entry.free_symbols & set(constants) for entry in row):

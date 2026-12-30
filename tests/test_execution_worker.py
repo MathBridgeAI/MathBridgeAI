@@ -340,7 +340,7 @@ def test_linux_allocation_beyond_budget_fails_safely() -> None:
 
 
 def test_production_registry_is_a_fixed_allowlist() -> None:
-    assert set(PRODUCTION_JOBS) == {"solve_text", "solve_latex"}
+    assert set(PRODUCTION_JOBS) == {"solve_text", "solve_latex", "explain_text", "explain_latex"}
     with pytest.raises(TypeError):
         PRODUCTION_JOBS["echo"] = lambda text: {}  # type: ignore[index]
 

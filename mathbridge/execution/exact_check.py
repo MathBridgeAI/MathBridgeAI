@@ -6,6 +6,8 @@ Every decision comes from ``exact_zero``. A check raises ``Disproven`` for a cer
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from sympy import (
     QQ, Abs, CRootOf, Expr, Mul, Poly, Pow, Symbol, acos, asin, asinh, atan, exp, gcd, log, preorder_traversal,
 )
@@ -119,6 +121,19 @@ def implied(base: Expr, stated: tuple[DomainRestriction, ...]) -> bool:
                 break
             rest = rest.quo(common)
     return rest is not None and rest.is_ground
+
+
+@dataclass(frozen=True, slots=True)
+class PathCondition:
+    """``base != 0`` for all values of ``variable`` between the bounds, in the order shown."""
+
+    base: Expr
+    variable: Symbol
+    first: Expr
+    last: Expr
+
+    def __str__(self) -> str:
+        return f"{self.base} != 0 for {self.first} <= {self.variable} <= {self.last}"
 
 
 class Conditions:

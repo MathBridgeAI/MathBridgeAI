@@ -32,10 +32,11 @@ ASSETS = ROOT / "docs" / "assets"
 # Measured data
 # ---------------------------------------------------------------------------
 
-DATE = "30 December 2026"
-COUNTS = {"application": 2812, "parser": 4498, "execution": 1149}   # collected test cases
+DATE = "31 December 2026"
+COUNTS = {"application": 2812, "parser": 4503, "execution": 1650}   # collected test cases
 SKIPPED_ON_MACOS = 14  # Linux-only checks of the execution suite
 TOTAL = sum(COUNTS.values())
+GROWTH = f"{(TOTAL / COUNTS['application'] - 1) * 100:.1f}%"  # of the test inventory, over the original baseline
 TEST_FILES = {"parser": "tests/test_parser_", "execution": "tests/test_execution_"}  # everything else: application
 
 # ---------------------------------------------------------------------------
@@ -190,22 +191,23 @@ def social_preview():
 # ---------------------------------------------------------------------------
 
 SUITES = (("application", "Application", "blue"), ("parser", "Safe parser", "teal"),
-          ("execution", "Isolated execution and verification", "amber"))
+          ("execution", "Execution, verification, reasoning", "amber"))
 PLATFORMS = (
     ("Application", "macOS", COUNTS["application"], 0),
     ("Safe parser", "macOS", COUNTS["parser"], 0),
-    ("Isolated execution", "macOS", COUNTS["execution"] - SKIPPED_ON_MACOS, SKIPPED_ON_MACOS),
-    ("Isolated execution", "hardened Linux ARM64", COUNTS["execution"], 0),
+    ("Execution and reasoning", "macOS", COUNTS["execution"] - SKIPPED_ON_MACOS, SKIPPED_ON_MACOS),
+    ("Execution and reasoning", "hardened Linux ARM64", COUNTS["execution"], 0),
 )
-CHECKED = ("Equations and systems", "Matrix operations", "Antiderivatives", "ODE solutions")
-UNCHECKED = ("Derivatives", "Definite integrals", "Limits")
+CHECKED = ("Equations and systems", "Matrix operations", "Antiderivatives", "Definite integrals", "Limits", "ODE solutions")
+UNCHECKED = ("Derivatives",)
 DASHBOARD_DESC = (
     f"Collected test cases, {DATE}. Original baseline: {COUNTS['application']:,}. Independently reviewed inventory, "
-    f"approved with no findings: {TOTAL:,}, made of {COUNTS['application']:,} application, "
-    f"{COUNTS['parser']:,} safe parser and {COUNTS['execution']:,} isolated execution tests, 0 failures. The execution "
-    f"suite passes on hardened Linux ARM64 without skips; {SKIPPED_ON_MACOS} Linux-only tests are skipped on macOS. "
-    "In the new engine, exact checks exist for equations and systems, matrix operations, antiderivatives and ODE solutions, not yet "
-    "for derivatives, definite integrals and limits. Test counts do not measure accuracy or code coverage.")
+    f"approved with no remaining findings: {TOTAL:,}, made of {COUNTS['application']:,} application, "
+    f"{COUNTS['parser']:,} safe parser and {COUNTS['execution']:,} execution, verification and reasoning tests, 0 failures. "
+    f"That is {TOTAL - COUNTS['application']:,} more than the baseline, a growth of {GROWTH}. "
+    f"On macOS {TOTAL - SKIPPED_ON_MACOS:,} tests passed and {SKIPPED_ON_MACOS} were skipped. On hardened Linux ARM64 only the execution suite was "
+    "run in full, without skips. In the new engine, exact checks exist for equations and systems, matrix operations, "
+    "antiderivatives, definite integrals, limits and ODE solutions, not yet for derivatives. Test counts do not measure accuracy or code coverage.")
 
 
 def bar(x, y, w, h, counts, scale, theme):
@@ -232,8 +234,8 @@ def dashboard(theme, mobile):
 
     # Three figures: baseline, reviewed, added
     tiles = ((f"{COUNTS['application']:,}", "Original baseline", "application regression suite", "muted"),
-             (f"{TOTAL:,}", "Independently reviewed", "approved, no findings", "teal_ink"),
-             (f"{TOTAL - COUNTS['application']:,}", "Added since the baseline", "parser, execution, verification", "muted"))
+             (f"{TOTAL:,}", "Independently reviewed", "approved, no open findings", "teal_ink"),
+             (f"{TOTAL - COUNTS['application']:,}", "Added since the baseline", f"inventory growth of {GROWTH}", "muted"))
     y += 30
     for i, (figure, name, note, ink) in enumerate(tiles):
         tw = inner if mobile else (inner - 40) / 3
@@ -417,7 +419,7 @@ DIAGRAMS = {
         "What runs today",
         "Current application: typed command, legacy parser based on parse_expr, classifier, SymPy solver, step generator, "
         "legacy verifier, answer. The solver also feeds Matplotlib graphs. Image clean-up and the LaTeX translator are "
-        "library modules outside the command loop. The safe parser, isolated solver and new verification are built but "
+        "library modules outside the command loop. The safe parser, isolated solver, verification and structured reasoning are built but "
         "not connected to the application.",
         [Lane("Application: python -m mathbridge.main", [
             ("Command", "typed text", IO), ("Legacy parser", "parse_expr,\nnot safe", APP), ("Classifier", "problem type", APP),
@@ -427,7 +429,8 @@ DIAGRAMS = {
              ("Image clean-up", "OpenCV", APP), ("LaTeX translator", "LaTeX to command text", APP)], flow=False),
          Lane("New engine, callable from Python", [
              ("Safe parser", "allowlist grammar", NEW), ("Isolated solver", "one process per job", NEW),
-             ("Verification", "exact checks", NEW), ("Bounded result", "text fields and verdict", NEW)])],
+             ("Verification", "exact checks", NEW), ("Reasoning", "certified steps", NEW),
+             ("Bounded result", "text and verdict", NEW)])],
         "Moving the application to the new engine is the next integration step. Until then it is not protected by it."),
     "architecture-safe-parser": (
         "Safe mathematical parser",
@@ -448,14 +451,15 @@ DIAGRAMS = {
     "architecture-execution": (
         "Isolated solver execution",
         "The calling process admits at most two workers, starts a new Python process with a clean environment, and enforces "
-        "a wall-clock deadline of 10 seconds. The worker sets CPU and memory limits, parses, solves and verifies, and "
-        "returns at most 256 KiB. The caller validates the response and returns a result or a typed error.",
+        "a wall-clock deadline of 10 seconds. The worker sets CPU and memory limits, parses, solves and verifies, adds "
+        "structured reasoning for the explain jobs, and returns at most 256 KiB. The caller validates the response and returns a result or a typed error.",
         [Lane("Calling process", [
             ("Request", "one text, up to 4 KiB", IO), ("Admission", "2 workers per process,\notherwise busy", NEW),
             ("Start", "new process,\nclean environment", NEW)], feeds_next=True),
          Lane("Worker process, one job, then exit", [
              ("Limits", "8 s CPU, 512 MiB\n(memory: Linux only)", NEW), ("Safe parser", "no legacy import", NEW),
-             ("Fixed solver job", "SymPy", NEW), ("Verification", "up to 2 s,\nexact arithmetic", NEW)], feeds_next=True),
+             ("Fixed solver job", "one of four,\nSymPy", NEW), ("Verification", "up to 2 s,\nexact arithmetic", NEW),
+             ("Reasoning", "explain jobs only,\nup to 1 s", NEW)], feeds_next=True),
          Lane("Calling process", [
              ("Bounded read", "10 s deadline,\nup to 256 KiB", NEW), ("Validation", "strict protocol", NEW),
              ("Result or typed error", "never a traceback", IO)])],
@@ -464,7 +468,8 @@ DIAGRAMS = {
         "Mathematical verification",
         "The check receives the problem as parsed, the raw answer and its conditions. It reads the domain as written, "
         "computes an exact residual, and looks for a separate completeness certificate. The verdict is verified, "
-        "inconclusive, disproven or unsupported. Disproven answers are withheld.",
+        "inconclusive, disproven or unsupported. Disproven answers are withheld. The explain jobs add steps that are certified "
+        "one by one, end at the verified answer, and show recorded evidence only if the verifier reproduces it.",
         [Lane("What the solver claims", [
             ("Problem as written", "before SymPy cancels", NEW), ("Raw answer", "not the printed text", NEW),
             ("Conditions", "for example a ≠ 0", NEW)], flow=False, feeds_next=True),
@@ -473,13 +478,16 @@ DIAGRAMS = {
              ("Certificate", "are these all solutions?\nseparate from the check", NEW)], feeds_next=True),
          Lane("What is reported", [
              ("Verified", "exact, with assumptions", IO), ("Inconclusive", "answer kept,\nreason given", IO),
-             ("Disproven", "answer withheld", IO), ("Unsupported", "no check exists yet", IO)], flow=False)],
+             ("Disproven", "answer withheld", IO), ("Unsupported", "no check exists yet", IO)], flow=False),
+         Lane("What the explain jobs add to a verified answer", [
+             ("Certified steps", "each one checked,\nwith its conditions", NEW), ("Same answer", "or no steps are shown", NEW),
+             ("Confirmed evidence", "the verifier must\nreproduce its record", NEW)], flow=False)],
         "Numerical agreement never counts as proof. “Exact” means exact within SymPy; it is not a formal proof."),
     "architecture-target": (
         "Target architecture for V1.0",
         "Planned inputs on any device: mathematical keyboard, handwriting with finger or stylus, notebook camera, image "
-        "upload. Planned recognition with editable confirmation. Existing safe parser, isolated solver and verification. "
-        "Planned structured reasoning, API, browser workspace and native apps.",
+        "upload. Planned recognition with editable confirmation. Existing safe parser, isolated solver, "
+        "verification and structured reasoning. Planned API, browser workspace and native apps.",
         [Lane("Input on any device", [
             ("Maths keyboard", "typed or LaTeX", PLAN), ("Handwriting", "finger or stylus", PLAN),
             ("Notebook camera", "phone or tablet", PLAN), ("Image upload", "photo or scan", PLAN)], flow=False, feeds_next=True),
@@ -488,24 +496,26 @@ DIAGRAMS = {
              ("Editable preview", "nothing is solved\nunconfirmed", PLAN)], feeds_next=True),
          Lane("Mathematical core", [
              ("Safe parser", "", NEW), ("Isolated solver", "", NEW), ("Verification", "", NEW),
-             ("Structured reasoning", "steps that can\nbe checked", PLAN)], feeds_next=True),
+             ("Structured reasoning", "", NEW)], feeds_next=True),
          Lane("Delivery", [
              ("API", "authentication, quotas", PLAN), ("Browser workspace", "phone to desktop", PLAN),
              ("Native apps", "and sharing workflows", PLAN)], flow=False)],
         "Dashed parts do not exist yet. Engineering modules build on the same core and are planned as well."),
     "roadmap": (
         "Mission May 2027",
-        "Roadmap. Done: mathematics application, safe parser, isolated execution, first exact verification. January 2027 "
-        "target: controlled MVP. Then reasoning and engineering mathematics, recognition and apps, hardening and "
+        "Roadmap. Built: mathematics application, safe parser, isolated execution, exact verification, structured "
+        "reasoning. January 2027 target: controlled MVP, after a mandatory full engineering and security audit. Then more "
+        "reasoning and engineering mathematics, recognition and apps, hardening and "
         "benchmarks. Target for V1.0: 31 May 2027.",
         [Lane("Built", [
             ("Application", "solve, explain, plot", APP), ("Safe parser", "text and LaTeX", NEW),
-            ("Isolated execution", "bounded workers", NEW), ("Verification", "equations, matrices,\nintegrals, ODEs", NEW)], flow=False),
+            ("Isolated execution", "bounded workers", NEW), ("Verification", "equations, matrices,\nintegrals, limits, ODEs", NEW),
+            ("Reasoning", "certified steps", NEW)], flow=False),
          Lane("January 2027: controlled MVP (target)", [
-             ("Remaining checks", "definite integrals,\nlimits, derivatives", PLAN), ("Integration", "application on\nthe new engine", PLAN),
+             ("Full audit", "engineering and security,\nmandatory first", PLAN), ("Integration", "application on\nthe new engine", PLAN),
              ("Controlled access", "trusted users only", PLAN)]),
          Lane("After the MVP: planned order", [
-             ("Reasoning", "structured steps", PLAN), ("Constants, units", "formulas", PLAN), ("Engineering", "one field at a time", PLAN),
+             ("More reasoning", "derivatives, new steps", PLAN), ("Constants, units", "formulas", PLAN), ("Engineering", "one field at a time", PLAN),
              ("Recognition", "handwriting", PLAN), ("Applications", "browser, then native", PLAN)]),
          Lane("31 May 2027: V1.0 (target)", [
              ("Hardening", "containers, quotas", PLAN), ("Benchmarks", "published by topic", PLAN), ("V1.0", "public release", PLAN)])],

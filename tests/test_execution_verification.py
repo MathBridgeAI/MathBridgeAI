@@ -698,9 +698,9 @@ def verdict_of(result) -> dict:
 @pytest.mark.parametrize(
     ("job", "text", "completeness"),
     [
-        ("solve_text", "integrate x^2 dx from 0 to 1", "not_applicable"),
+        ("solve_text", "simplify x + x", "not_applicable"),
         ("solve_text", "differentiate x^2", "not_applicable"),
-        ("solve_latex", r"\lim_{x \to 0} \frac{\sin(x)}{x}", "not_applicable"),
+        ("solve_latex", r"\frac{d}{dx} \sin(x)", "not_applicable"),
     ],
 )
 def test_production_results_are_honestly_unsupported(job, text, completeness) -> None:

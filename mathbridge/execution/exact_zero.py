@@ -39,6 +39,7 @@ from math import comb, lcm, prod
 from typing import Any, Iterable
 
 from mpmath.ctx_iv import MPIntervalContext
+from mpmath.libmp import to_rational
 from sympy import (
     Abs, Add, CRootOf, E, Expr, Float, I, Integer, Mul, Poly, Pow, QQ, Rational, Symbol, acos, asin, asinh, atan, cos,
     cosh, cyclotomic_poly, erf, exp, factorint, isprime, log, pi, sin, sinh, tan, tanh,
@@ -117,6 +118,21 @@ def _nonzero_together(bases: list[Expr], points: list[dict[Symbol, Rational]]) -
 def _exactly_nonzero(expr: Expr) -> bool:
     form = _NormalForm(expr)
     return form.is_unique() and not form.is_zero()
+
+
+def enclosure(expr: Expr, box: dict[Symbol, tuple[Rational, Rational]]) -> tuple[Rational, Rational] | None:
+    """Certain bounds of ``expr`` for all values of its symbols in ``box``; None if there are none.
+
+    None also if ``expr`` may be undefined or not real somewhere in the box."""
+    context = MPIntervalContext()
+    context.prec = INTERVAL_BITS
+    try:
+        value, imaginary = _enclose(expr, box, context)
+        if not imaginary.a == 0 == imaginary.b:
+            return None
+        return tuple(Rational(*map(int, to_rational(end))) for end in value._mpi_)
+    except (_Unsupported, ArithmeticError, ValueError, TypeError, NotImplementedError, KeyError):
+        return None
 
 
 def requirements(expr: Expr) -> tuple[Expr, ...] | None:
@@ -415,7 +431,8 @@ class _NormalForm:
 
 
 # ---------------------------------------------------------------------------
-# Interval arithmetic: complex numbers as (real interval, imaginary interval)
+# Interval arithmetic: complex numbers as (real interval, imaginary interval). A symbol stands for a
+# rational number or for an interval (low, high).
 # ---------------------------------------------------------------------------
 
 
@@ -478,6 +495,9 @@ def _enclose(item: Expr, point: dict, c: Any) -> tuple:
         if e.is_Rational:
             return c.mpf(int(e.p)) / c.mpf(int(e.q)), zero
         if isinstance(e, Symbol):
+            if type(point[e]) is tuple:
+                low, high = (value(end)[0] for end in point[e])
+                return c.mpf([low.a, high.b]), zero
             return value(point[e])
         if e is I:
             return zero, one
@@ -507,8 +527,10 @@ def _enclose(item: Expr, point: dict, c: Any) -> tuple:
             return exponential(_finite(times(value(e.exp), logarithm(base))))
         if isinstance(e, log):
             return logarithm(value(e.args[0]))
-        if isinstance(e, (sin, cos, tan, Abs)):
+        if isinstance(e, (sin, cos, tan, atan, Abs)):
             x = real(value(e.args[0]))
+            if isinstance(e, atan):
+                return c.atan2(x, one), zero
             if isinstance(e, Abs):
                 return abs(x), zero
             if isinstance(e, tan):

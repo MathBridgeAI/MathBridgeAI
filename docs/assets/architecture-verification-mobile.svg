@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="480" height="1224" viewBox="0 0 480 1224" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="1528" viewBox="0 0 480 1528" role="img" aria-labelledby="t d">
 <style>@media (prefers-color-scheme:light){[fill="#0B1220"]{fill:#F6F8FC}[fill="#111C30"]{fill:#FFFFFF}[stroke="#27364F"]{stroke:#CFD9E6}[fill="#F3F6FB"]{fill:#0E1A2B}[fill="#A3B2C8"]{fill:#4B5C73}[fill="#8AB8FF"]{fill:#1D4ED8}[stroke="#0D9488"]{stroke:#008A7A}[stroke="#6B7D97"]{stroke:#7A8AA0}}</style>
 <title id="t">Mathematical verification</title>
-<desc id="d">The check receives the problem as parsed, the raw answer and its conditions. It reads the domain as written, computes an exact residual, and looks for a separate completeness certificate. The verdict is verified, inconclusive, disproven or unsupported. Disproven answers are withheld.</desc>
-<rect x="0.8" y="0.8" width="478.5" height="1222.5" rx="18" fill="#0B1220" stroke="#27364F" stroke-width="1.5"/>
+<desc id="d">The check receives the problem as parsed, the raw answer and its conditions. It reads the domain as written, computes an exact residual, and looks for a separate completeness certificate. The verdict is verified, inconclusive, disproven or unsupported. Disproven answers are withheld. The explain jobs add steps that are certified one by one, end at the verified answer, and show recorded evidence only if the verifier reproduces it.</desc>
+<rect x="0.8" y="0.8" width="478.5" height="1526.5" rx="18" fill="#0B1220" stroke="#27364F" stroke-width="1.5"/>
 <g font-family="Inter,'SF Pro Display','Segoe UI','Helvetica Neue',Arial,sans-serif">
 <text x="28" y="50" font-size="25" fill="#F3F6FB" font-weight="700">Mathematical verification</text>
 <rect x="28" y="73" width="20" height="14" rx="4" fill="#111C30" stroke="#0D9488" stroke-width="2"/><text x="58" y="86" font-size="17" fill="#A3B2C8">new engine, not connected to the application yet</text>
@@ -21,8 +21,12 @@
 <rect x="28" y="870" width="424" height="74" rx="10" fill="#111C30" stroke="#27364F" stroke-width="1.5"/><text x="240" y="903.2" font-size="20" fill="#F3F6FB" text-anchor="middle" font-weight="600">Inconclusive</text><text x="240" y="926.2" font-size="17" fill="#A3B2C8" text-anchor="middle">answer kept, reason given</text>
 <rect x="28" y="954" width="424" height="74" rx="10" fill="#111C30" stroke="#27364F" stroke-width="1.5"/><text x="240" y="987.2" font-size="20" fill="#F3F6FB" text-anchor="middle" font-weight="600">Disproven</text><text x="240" y="1010.2" font-size="17" fill="#A3B2C8" text-anchor="middle">answer withheld</text>
 <rect x="28" y="1038" width="424" height="74" rx="10" fill="#111C30" stroke="#27364F" stroke-width="1.5"/><text x="240" y="1071.2" font-size="20" fill="#F3F6FB" text-anchor="middle" font-weight="600">Unsupported</text><text x="240" y="1094.2" font-size="17" fill="#A3B2C8" text-anchor="middle">no check exists yet</text>
-<text x="28" y="1144" font-size="17" fill="#A3B2C8">Numerical agreement never counts as proof.</text>
-<text x="28" y="1168" font-size="17" fill="#A3B2C8">“Exact” means exact within SymPy; it is not a</text>
-<text x="28" y="1192" font-size="17" fill="#A3B2C8">formal proof.</text>
+<text x="28" y="1160" font-size="18" fill="#8AB8FF" font-weight="600">What the explain jobs add to a verified answer</text>
+<rect x="28" y="1174" width="424" height="74" rx="10" fill="#111C30" stroke="#0D9488" stroke-width="2"/><text x="240" y="1207.2" font-size="20" fill="#F3F6FB" text-anchor="middle" font-weight="600">Certified steps</text><text x="240" y="1230.2" font-size="17" fill="#A3B2C8" text-anchor="middle">each one checked, with its conditions</text>
+<rect x="28" y="1258" width="424" height="74" rx="10" fill="#111C30" stroke="#0D9488" stroke-width="2"/><text x="240" y="1291.2" font-size="20" fill="#F3F6FB" text-anchor="middle" font-weight="600">Same answer</text><text x="240" y="1314.2" font-size="17" fill="#A3B2C8" text-anchor="middle">or no steps are shown</text>
+<rect x="28" y="1342" width="424" height="74" rx="10" fill="#111C30" stroke="#0D9488" stroke-width="2"/><text x="240" y="1375.2" font-size="20" fill="#F3F6FB" text-anchor="middle" font-weight="600">Confirmed evidence</text><text x="240" y="1398.2" font-size="17" fill="#A3B2C8" text-anchor="middle">the verifier must reproduce its record</text>
+<text x="28" y="1448" font-size="17" fill="#A3B2C8">Numerical agreement never counts as proof.</text>
+<text x="28" y="1472" font-size="17" fill="#A3B2C8">“Exact” means exact within SymPy; it is not a</text>
+<text x="28" y="1496" font-size="17" fill="#A3B2C8">formal proof.</text>
 </g>
 </svg>

@@ -28,6 +28,7 @@ from sympy import (
 from sympy.core.relational import Relational
 from sympy.polys.polyerrors import BasePolynomialError
 
+from mathbridge.execution.exact_check import PathCondition
 from mathbridge.execution.solver_errors import UnsupportedProblemError
 from mathbridge.parser.builder import DomainRestriction
 from mathbridge.solver.basic_solver import match_exp_cancellation, safe_real_integrate
@@ -43,7 +44,7 @@ _POLES = {tan: cos, sec: cos, cot: sin, csc: sin, tanh: cosh, sech: cosh, coth: 
 class IntegralResult:
     status: str
     value: Expr
-    conditions: list[str | DomainRestriction] = field(default_factory=list)  # shown with ``str``
+    conditions: list[str | DomainRestriction | PathCondition] = field(default_factory=list)  # shown with ``str``
 
 
 # ---------------------------------------------------------------------------
@@ -188,17 +189,20 @@ def _integrable_at(expr: Expr, variable: Symbol, point: Expr, sides: str) -> boo
     return True
 
 
-def _path_problems(expr: Expr, limits: Limits, boxes, show) -> tuple[str, list[tuple[Expr, str]]]:
-    """("ok" | "divergent" | "unknown", [(base, condition text), ...]) for one integration step."""
+def _path_problems(
+    expr: Expr, limits: Limits, boxes, back: dict[Symbol, Symbol]
+) -> tuple[str, list[tuple[Expr, str | PathCondition]]]:
+    """("ok" | "divergent" | "unknown", [(base, condition), ...]) for one integration step.
+    ``back``: from the internal real variables to those of the input."""
     variable, lower, upper = limits
     conditions = []
     # Only the text is put in order; the integral keeps its orientation.
     first, last = (upper, lower) if (lower - upper).is_extended_positive else (lower, upper)
-    path = f"for {show(first)} <= {show(variable)} <= {show(last)}"
+    path = [item.xreplace(back) for item in (variable, first, last)]
     parametric_path = (lower.free_symbols | upper.free_symbols) - set(boxes)
     for base, exponent in _singular_factors(expr, variable):
         if parametric_path or base.free_symbols - set(boxes):
-            conditions.append((base, f"{show(base)} != 0 {path}"))
+            conditions.append((base, PathCondition(base.xreplace(back), *path)))
             continue
         if _never_zero(base, boxes):
             continue
@@ -213,7 +217,8 @@ def _path_problems(expr: Expr, limits: Limits, boxes, show) -> tuple[str, list[t
                 return "unknown", []
             continue  # left to SymPy and the numeric comparison
         if exponent.free_symbols:
-            conditions.append((base, f"{show(base**exponent)} is integrable {path}"))
+            shown = (base**exponent).xreplace(back)
+            conditions.append((base, f"{shown} is integrable for {path[1]} <= {path[0]} <= {path[2]}"))
             continue
         for zero in zeros:
             sides = "+" if zero == low else "-" if zero == high else "+-"
@@ -303,7 +308,7 @@ def _compare(expr: Expr, limits: Limits, branch: Branch, earlier: list, bases: l
 # ---------------------------------------------------------------------------
 
 
-def _step(expr: Expr, limits: Limits, boxes, conditions: list[str], show) -> list[Branch]:
+def _step(expr: Expr, limits: Limits, boxes, conditions: list, back) -> list[Branch]:
     """Branches of one definite integral. Branches that are not trusted become integrals."""
     variable, lower, upper = limits
     unevaluated = Integral(expr, limits)
@@ -312,7 +317,7 @@ def _step(expr: Expr, limits: Limits, boxes, conditions: list[str], show) -> lis
         conditions.append(f"{', '.join(sorted(map(str, parameters)))} real")
     raw = _branches(safe_real_integrate(expr, limits))
     if any(_kind(value) == "finite" for value, _ in raw):
-        state, problems = _path_problems(expr, limits, boxes, show)
+        state, problems = _path_problems(expr, limits, boxes, back)
         if state == "divergent":
             return [(nan, S.true)]
         if state == "unknown":
@@ -339,11 +344,11 @@ def _step(expr: Expr, limits: Limits, boxes, conditions: list[str], show) -> lis
             conditions.append(f"{', '.join(sorted(map(str, parameters)))} real")
         result.extend((_simplified(v), c) for v, c in checked)
     if not resolved:  # after 0^(a + 1) the branch condition already says when it converges
-        conditions.extend(text for _, text in problems)
+        conditions.extend(condition for _, condition in problems)
     return result
 
 
-def _status(branches: list[Branch], conditions: list[str]) -> str:
+def _status(branches: list[Branch], conditions: list) -> str:
     kinds = {_kind(value) for value, _ in branches}
     if "finite" in kinds:
         covered = kinds == {"finite"} and branches[-1][1] == S.true
@@ -378,7 +383,7 @@ def definite(expr: Expr, limits: list[Limits]) -> IntegralResult:
         else:  # bounds with parameters: a real variable without a known range
             boxes[variable] = (-oo, oo)
 
-    conditions: list[str] = []
+    conditions: list[str | DomainRestriction | PathCondition] = []
     branches: list[Branch] = [(expr.xreplace(real), S.true)]
     for position, step in enumerate(steps):
         remaining = {variable for variable, _, _ in steps[position:]}
@@ -388,7 +393,7 @@ def definite(expr: Expr, limits: list[Limits]) -> IntegralResult:
         for value, condition in _next_expressions(branches, remaining):
             following.extend(
                 (inner, And(condition, inner_condition))
-                for inner, inner_condition in _step(value, step, ranges, conditions, lambda e: str(e.xreplace(back)))
+                for inner, inner_condition in _step(value, step, ranges, conditions, back)
             )
         branches = following
         if position + 1 < len(steps):
@@ -401,13 +406,12 @@ def definite(expr: Expr, limits: list[Limits]) -> IntegralResult:
     unresolved = {"integral", "undefined"} if len(branches) > 1 else {"integral"}
     branches = [(original if _kind(v) in unresolved else v.xreplace(back), c.xreplace(back)) for v, c in branches]
     # Path conditions already cover logarithms such as log(1 - a) - log(-a).
-    conditions.extend(map(str, _parameter_denominators(branches, set(), logarithms=not conditions)))
+    conditions.extend(_parameter_denominators(branches, set(), logarithms=not conditions))
     status = _status(branches, conditions)
     if status == "no_closed_form":
         return IntegralResult(status, original)
-    return IntegralResult(
-        status, _join(branches, original), list(dict.fromkeys(conditions)) if status == "conditional" else []
-    )
+    shown = list({str(item): item for item in conditions}.values()) if status == "conditional" else []
+    return IntegralResult(status, _join(branches, original), shown)
 
 
 def indefinite(expr: Expr, variables: tuple[Symbol, ...]) -> IntegralResult:
