@@ -1,452 +1,606 @@
-"""Generate the README documentation assets in docs/assets/.
+"""Generate the README visuals in docs/assets/.
 
-Writes six SVG files: mathbridge-hero.svg, mathbridge-mark.svg, engineering-dashboard.svg,
-architecture-current.svg, architecture-safe-parser.svg and architecture-target.svg.
+Every visual is written in three versions: ``name.svg`` (dark), ``name-light.svg`` and ``name-mobile.svg``, which
+switches its own colours. The README selects one with ``<picture>``. When a reader has chosen a GitHub theme, GitHub
+makes every ``<source>`` for that theme match and ignores its other conditions, so only one source may name a theme.
+The monogram and the social preview have one version.
 
-Requirements: Python 3.9 or newer, standard library only (no third-party packages).
+Requirements: Python 3.9 or newer, standard library only. Usage, from the repository root:
 
-Usage, from the repository root:
+    python docs/tools/generate_readme_assets.py                # write docs/assets/*.svg
+    python docs/tools/generate_readme_assets.py --check        # are the committed files up to date?
+    python docs/tools/generate_readme_assets.py --check-tests  # do COUNTS match the collected tests? (needs pytest)
+    python docs/tools/generate_readme_assets.py --png CHROME   # social-preview.png, with a Chrome/Chromium binary
 
-    python docs/tools/generate_readme_assets.py            # regenerate docs/assets/*.svg
-    python docs/tools/generate_readme_assets.py --check    # verify docs/assets/ is up to date
-    python docs/tools/generate_readme_assets.py --out DIR  # write to another folder
+The PNG stores the SHA-256 of the SVG it was made from, so --check notices when it is out of date.
 
-The dashboard figures are fixed values from the verified baseline (merged commit cf4fc0a,
-full regression run 19 Dec 2026). Update BASELINE, PARSER and the per-file counts below only
-after a new verified full run; the assertions keep the totals consistent.
+COUNTS holds measured and independently reviewed results. Change it only after a complete run and its review.
 """
 import argparse
-import filecmp
-import math
-import os
+import hashlib
+import struct
+import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
-ASSET_NAMES = (
-    "mathbridge-hero.svg", "mathbridge-mark.svg", "engineering-dashboard.svg",
-    "architecture-current.svg", "architecture-safe-parser.svg", "architecture-target.svg",
-)
-ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"  # docs/assets, relative to this file
+ROOT = Path(__file__).resolve().parents[2]
+ASSETS = ROOT / "docs" / "assets"
 
-_args = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-_args.add_argument("--out", type=Path, default=ASSETS_DIR, help="output folder (default: docs/assets)")
-_args.add_argument("--check", action="store_true", help="regenerate into a temporary folder and compare with docs/assets")
-ARGS = _args.parse_args()
-_TMP = tempfile.TemporaryDirectory() if ARGS.check else None
-OUT = Path(_TMP.name) if ARGS.check else ARGS.out
-OUT.mkdir(parents=True, exist_ok=True)
+# ---------------------------------------------------------------------------
+# Measured data
+# ---------------------------------------------------------------------------
 
-OBS, NAVY, PANEL = "#080D16", "#0B1526", "#0F1D33"
-BLUE, CYAN, OFF, SLATE, DIM, LINE = "#60A5FA", "#22D3EE", "#F8FAFC", "#94A3B8", "#CBD5E1", "#1E2A3D"
-BASE_C, PARSER_C = "#2563EB", "#0EA5C6"  # data pair validated on #0B1526 (dataviz validator)
-SANS = "'Inter','SF Pro Display','Segoe UI','Helvetica Neue',Arial,sans-serif"
-MONO = "'JetBrains Mono','SF Mono',Menlo,Consolas,'Liberation Mono',monospace"
+DATE = "30 December 2026"
+COUNTS = {"application": 2812, "parser": 4498, "execution": 1149}   # collected test cases
+SKIPPED_ON_MACOS = 14  # Linux-only checks of the execution suite
+TOTAL = sum(COUNTS.values())
+TEST_FILES = {"parser": "tests/test_parser_", "execution": "tests/test_execution_"}  # everything else: application
 
+# ---------------------------------------------------------------------------
+# Design tokens
+# ---------------------------------------------------------------------------
 
-def f(v):
-    return f"{v:.1f}".rstrip("0").rstrip(".")
-
-
-def path(points):
-    return "M" + " L".join(f"{f(x)} {f(y)}" for x, y in points)
-
-
-def esc(t):
-    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-def write(name, body):
-    with open(OUT / name, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(body)
-
-
-CABLE_GRAD = f"""<linearGradient id="mbCable" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="{BLUE}"/><stop offset="1" stop-color="{CYAN}"/></linearGradient>"""
-
-
-def card(w, h, fill=None):
-    fill = fill or NAVY
-    return (f'<rect width="{w}" height="{h}" rx="20" fill="{fill}"/>'
-            f'<rect x="0.75" y="0.75" width="{w-1.5}" height="{h-1.5}" rx="19.5" fill="none" stroke="{LINE}" stroke-width="1.5"/>')
-
-
-# ------------------------------------------------------------------ monogram
-def monogram(x, y, s, tile=True):
-    """An M drawn as two bridge pylons joined by two cable spans over a deck."""
-    k = s / 96
-    P = lambda px, py: (x + px * k, y + py * k)
-    left, right, top, base, mid = 24, 72, 23, 72, 56
-    sag = 1.6
-
-    def cy(u):
-        if u <= 48:
-            t = (u - left) / (48 - left); y0, y1 = top, mid
-        else:
-            t = (u - 48) / (right - 48); y0, y1 = mid, top
-        return y0 + (y1 - y0) * t + sag * 4 * t * (1 - t)
-
-    cable = path([P(left + (right - left) * i / 80, cy(left + (right - left) * i / 80)) for i in range(81)])
-    hang = "".join(
-        f'<line x1="{f(P(u, cy(u))[0])}" y1="{f(P(u, cy(u))[1])}" x2="{f(P(u, base)[0])}" y2="{f(P(u, base)[1])}"/>'
-        for u in (32, 40, 56, 64))
-    sw = 3.6 * k
-    out = ['<g fill="none" stroke-linecap="round" stroke-linejoin="round">']
-    if tile:
-        out.append(f'<rect x="{f(x+1)}" y="{f(y+1)}" width="{f(s-2)}" height="{f(s-2)}" rx="{f(20*k)}" fill="{PANEL}" stroke="#24406A" stroke-width="{f(max(1.2*k,1))}"/>')
-    out.append(f'<g stroke="{SLATE}" stroke-opacity="0.5" stroke-width="{f(1.4*k)}">{hang}</g>')
-    for u in (left, right):
-        a, b = P(u, base), P(u, top - 1)
-        out.append(f'<path d="M{f(a[0])} {f(a[1])} L{f(b[0])} {f(b[1])}" stroke="{OFF}" stroke-width="{f(sw)}"/>')
-    out.append(f'<path d="{cable}" stroke="url(#mbCable)" stroke-width="{f(sw)}"/>')
-    a, b = P(16, base), P(80, base)
-    out.append(f'<path d="M{f(a[0])} {f(a[1])} L{f(b[0])} {f(b[1])}" stroke="{BLUE}" stroke-width="{f(2.6*k)}"/>')
-    c = P(48, mid)
-    out.append(f'<circle cx="{f(c[0])}" cy="{f(c[1])}" r="{f(4.2*k)}" fill="{CYAN}" stroke="none"/>')
-    out.append("</g>")
-    return "".join(out)
-
-
-write("mathbridge-mark.svg", f"""<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-labelledby="t">
-<title id="t">MathBridge AI monogram: an M drawn as two bridge pylons joined by two cable spans over a deck</title>
-<defs>{CABLE_GRAD}</defs>
-{monogram(0, 0, 96)}
-</svg>
-""")
-
-# ------------------------------------------------------------------ hero
-W, H = 1280, 420
-px0, px1, py0, py1 = 742, 1232, 52, 372
-ox, oy = 772, 330
-sx, sy = 64.0, 64.0
-X = lambda u: ox + u * sx
-Y = lambda v: oy - v * sy
-
-grid = []
-u = 0.0
-while X(u) <= px1:
-    grid.append(f'<line x1="{f(X(u))}" y1="{py0}" x2="{f(X(u))}" y2="{py1}"/>'); u += 0.5
-v = -0.5
-while Y(v) >= py0:
-    if Y(v) <= py1:
-        grid.append(f'<line x1="{px0}" y1="{f(Y(v))}" x2="{px1}" y2="{f(Y(v))}"/>')
-    v += 0.5
-
-a_c, m = 2.7, 3.6
-span = (0.6, 6.6)
-top_y = 3.9
-b_c = top_y - a_c * math.cosh((span[1] - m) / a_c)
-cab = lambda u: a_c * math.cosh((u - m) / a_c) + b_c
-deck = 0.75
-N = 160
-cable_pts = [(X(span[0] + (span[1] - span[0]) * i / N), Y(cab(span[0] + (span[1] - span[0]) * i / N))) for i in range(N + 1)]
-n = 18
-dx = (span[1] - span[0]) / n
-cells, hangers = [], []
-for i in range(n):
-    mid = span[0] + (i + 0.5) * dx
-    h = cab(mid)
-    cells.append(f'<rect x="{f(X(span[0] + i*dx) + 1.5)}" y="{f(Y(h))}" width="{f(dx*sx - 3)}" height="{f(Y(deck) - Y(h))}"/>')
-    hangers.append(f'<line x1="{f(X(mid))}" y1="{f(Y(h))}" x2="{f(X(mid))}" y2="{f(Y(deck))}"/>')
-T2 = lambda u: cab(m) + (u - m) ** 2 / (2 * a_c)
-t2_pts = [(X(1.0 + 5.2 * i / 100), Y(T2(1.0 + 5.2 * i / 100))) for i in range(101)]
-vx, vy = X(m), Y(cab(m))
-
-hero = f"""<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" aria-labelledby="title desc">
-<title id="title">MathBridge AI — From Mathematical Notation to Verified Computation.</title>
-<desc id="desc">The MathBridge monogram and wordmark with the tagline. On the right, a coordinate grid with a catenary drawn as a bridge cable between two pylons; its vertical hangers form a midpoint Riemann sum of the area above the deck, and a dashed curve shows the second-order Taylor polynomial at the vertex.</desc>
-<defs>
-  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="{OBS}"/><stop offset="1" stop-color="{NAVY}"/></linearGradient>
-  {CABLE_GRAD}
-  <linearGradient id="cell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{BLUE}" stop-opacity="0.20"/><stop offset="1" stop-color="{BLUE}" stop-opacity="0.03"/></linearGradient>
-  <clipPath id="panel"><rect x="{px0}" y="{py0}" width="{px1-px0}" height="{py1-py0}"/></clipPath>
-</defs>
-{card(W, H, "url(#bg)")}
-
-<g clip-path="url(#panel)">
-  <g stroke="{SLATE}" stroke-opacity="0.09" stroke-width="1">{''.join(grid)}</g>
-  <g fill="url(#cell)">{''.join(cells)}</g>
-  <g stroke="{SLATE}" stroke-opacity="0.5" stroke-width="1">{''.join(hangers)}</g>
-  <path d="{path(t2_pts)}" fill="none" stroke="{DIM}" stroke-opacity="0.75" stroke-width="1.4" stroke-dasharray="5 6"/>
-</g>
-<g stroke="{SLATE}" stroke-opacity="0.65" stroke-width="1.3" fill="none">
-  <path d="M{px0} {oy} L{px1} {oy}"/><path d="M{ox} {py1} L{ox} {py0}"/>
-  <path d="M{px1-7} {oy-4.5} L{px1} {oy} L{px1-7} {oy+4.5}"/><path d="M{ox-4.5} {py0+7} L{ox} {py0} L{ox+4.5} {py0+7}"/>
-</g>
-<path d="M{f(X(span[0])-10)} {f(Y(deck))} L{f(X(span[1])+10)} {f(Y(deck))}" stroke="{BLUE}" stroke-width="2.6" stroke-linecap="round"/>
-<g stroke="{OFF}" stroke-width="3.2" stroke-linecap="round">
-  <path d="M{f(X(span[0]))} {f(Y(0))} L{f(X(span[0]))} {f(Y(top_y)-8)}"/><path d="M{f(X(span[1]))} {f(Y(0))} L{f(X(span[1]))} {f(Y(top_y)-8)}"/>
-</g>
-<path d="{path(cable_pts)}" fill="none" stroke="url(#mbCable)" stroke-width="3.2" stroke-linecap="round"/>
-<circle cx="{f(vx)}" cy="{f(vy)}" r="5.5" fill="{CYAN}"/>
-<circle cx="{f(vx)}" cy="{f(vy)}" r="11" fill="none" stroke="{CYAN}" stroke-opacity="0.35"/>
-<g font-family="{MONO}" font-size="15">
-  <text x="{f(X(m))}" y="{f(Y(top_y)+2)}" text-anchor="middle" fill="{OFF}">y = a·cosh((x − m)/a) + b</text>
-  <text x="{f(X(m))}" y="{f(Y(top_y)+26)}" text-anchor="middle" fill="{BLUE}">∫ₐᵇ (y − d) dx ≈ Σ (yᵢ − d)·Δx</text>
-  <g fill="{SLATE}" font-size="14">
-    <text x="{f(X(span[0]))}" y="{oy+22}" text-anchor="middle">a</text>
-    <text x="{f(X(span[1]))}" y="{oy+22}" text-anchor="middle">b</text>
-    <text x="{f(vx)}" y="{f(vy+30)}" text-anchor="middle">T₂ at the vertex</text>
-    <text x="{px1-2}" y="{oy+22}" text-anchor="end">x</text>
-    <text x="{ox+10}" y="{py0+14}">y</text>
-  </g>
-</g>
-
-{monogram(64, 64, 84)}
-<g font-family="{SANS}">
-  <text x="62" y="236" font-size="64" font-weight="800" letter-spacing="4" fill="{OFF}">MATHBRIDGE<tspan fill="{BLUE}" dx="18">AI</tspan></text>
-  <rect x="66" y="258" width="64" height="4" rx="2" fill="{CYAN}"/>
-  <text x="64" y="306" font-size="27" font-weight="600" fill="{OFF}">From Mathematical Notation to Verified Computation.</text>
-</g>
-<g font-family="{MONO}" font-size="17" fill="{SLATE}">
-  <text x="64" y="356">parse <tspan fill="{BLUE}">→</tspan> classify <tspan fill="{BLUE}">→</tspan> solve <tspan fill="{BLUE}">→</tspan> explain <tspan fill="{CYAN}">→</tspan> <tspan fill="{CYAN}" font-weight="700">verify</tspan></text>
-</g>
-</svg>
-"""
-write("mathbridge-hero.svg", hero)
-
-# ------------------------------------------------------------------ dashboard
-BASELINE, PARSER = 2812, 3363
-TOTAL = BASELINE + PARSER
-assert TOTAL == 6175 and round(PARSER / BASELINE * 100, 1) == 119.6
-files = [("golden corpus", 1592), ("multiple integrals", 356), ("matrices", 356), ("LaTeX wrapper", 337),
-         ("grammar", 200), ("ODEs", 170), ("command layer", 154), ("security", 75),
-         ("hardening", 51), ("limits", 46), ("decimal zero", 26)]
-assert sum(c for _, c in files) == PARSER
-
-DW, DH = 1280, 700
-d = [f"""<svg xmlns="http://www.w3.org/2000/svg" width="{DW}" height="{DH}" viewBox="0 0 {DW} {DH}" role="img" aria-labelledby="dt dd">
-<title id="dt">MathBridge engineering dashboard, verified baseline: merged commit cf4fc0a, 19 December 2026</title>
-<desc id="dd">Five figures: 6,175 passing automated tests; 2,812 original application tests; 3,363 additional parser tests; 356 multiple-integral parser tests; 119.6 percent test-suite growth. A stacked bar shows the current suite as the unchanged 2,812 baseline plus 3,363 parser tests. A second chart lists parser tests by file: golden corpus 1,592; multiple integrals 356; matrices 356; LaTeX wrapper 337; grammar 200; ODEs 170; command layer 154; security 75; hardening 51; limits 46; decimal zero 26. Test counts are not a measure of mathematical accuracy, code coverage or production reliability.</desc>
-{card(DW, DH)}
-<g font-family="{SANS}">
-<text x="48" y="62" font-size="24" font-weight="700" fill="{OFF}">Engineering dashboard</text>
-<text x="{DW-48}" y="62" font-size="15" fill="{SLATE}" text-anchor="end">verified baseline <tspan font-family="{MONO}" fill="{BLUE}">cf4fc0a</tspan> · full regression run 19 Dec 2026 · 0 failures</text>
-"""]
-tiles = [("6,175", "passing automated tests", OFF), ("2,812", "original application tests", OFF),
-         ("+3,363", "safe-parser tests", OFF), ("356", "multiple-integral parser tests", OFF),
-         ("+119.6%", "growth over baseline", CYAN)]
-tw, tg, tx0, ty0, th = 220, 21, 48, 92, 128
-for i, (num, lab, col) in enumerate(tiles):
-    x = tx0 + i * (tw + tg)
-    d.append(f'<rect x="{x}" y="{ty0}" width="{tw}" height="{th}" rx="12" fill="{OBS}" stroke="{LINE}"/>')
-    sw_col = BASE_C if i == 1 else PARSER_C if i in (2, 3) else None
-    if sw_col:
-        d.append(f'<rect x="{x+20}" y="{ty0+24}" width="10" height="10" rx="2.5" fill="{sw_col}"/>')
-    d.append(f'<text x="{x+20}" y="{ty0+78}" font-size="44" font-weight="700" fill="{col}" letter-spacing="-0.5">{num}</text>')
-    d.append(f'<text x="{x+20}" y="{ty0+106}" font-size="14.5" fill="{SLATE}">{esc(lab)}</text>')
-
-# composition chart
-cx0, cw = 48, 560
-sc = cw / 6500
-d.append(f'<text x="{cx0}" y="282" font-size="16" font-weight="600" fill="{OFF}">Suite composition</text>')
-for t in range(0, 6501, 1000):
-    x = cx0 + t * sc
-    d.append(f'<line x1="{f(x)}" y1="300" x2="{f(x)}" y2="486" stroke="{SLATE}" stroke-opacity="0.13"/>')
-    d.append(f'<text x="{f(x)}" y="508" font-size="13" fill="{SLATE}" text-anchor="middle">{t:,}</text>')
-d.append(f'<text x="{cx0}" y="326" font-size="14.5" fill="{DIM}">Original baseline</text>')
-d.append(f'<rect x="{cx0}" y="338" width="{f(BASELINE*sc)}" height="40" rx="4" fill="{BASE_C}"/>')
-d.append(f'<text x="{f(cx0+BASELINE*sc+12)}" y="364" font-size="17" font-weight="700" fill="{OFF}">2,812</text>')
-d.append(f'<text x="{cx0}" y="414" font-size="14.5" fill="{DIM}">Current suite</text>')
-d.append(f'<rect x="{cx0}" y="426" width="{f(BASELINE*sc-1)}" height="40" rx="4" fill="{BASE_C}"/>')
-d.append(f'<rect x="{f(cx0+BASELINE*sc+1)}" y="426" width="{f(PARSER*sc-1)}" height="40" rx="4" fill="{PARSER_C}"/>')
-d.append(f'<text x="{f(cx0+BASELINE*sc/2)}" y="451" font-size="14" fill="{OFF}" text-anchor="middle">2,812 baseline</text>')
-d.append(f'<text x="{f(cx0+BASELINE*sc+PARSER*sc/2)}" y="451" font-size="14" font-weight="700" fill="{OBS}" text-anchor="middle">+3,363 parser</text>')
-d.append(f'<text x="{f(cx0+TOTAL*sc+12)}" y="452" font-size="17" font-weight="700" fill="{OFF}">6,175</text>')
-d.append(f'<line x1="{cx0}" y1="300" x2="{cx0}" y2="486" stroke="{SLATE}" stroke-opacity="0.6"/>')
-d.append(f'<rect x="{cx0}" y="536" width="12" height="12" rx="3" fill="{BASE_C}"/><text x="{cx0+20}" y="547" font-size="14" fill="{SLATE}">Original application regression tests</text>')
-d.append(f'<rect x="{cx0+300}" y="536" width="12" height="12" rx="3" fill="{PARSER_C}"/><text x="{cx0+320}" y="547" font-size="14" fill="{SLATE}">Standalone safe-parser tests</text>')
-
-# per-file chart
-rx, rlab, rw = 712, 862, 300
-rs = rw / 1600
-d.append(f'<text x="{rx}" y="282" font-size="16" font-weight="600" fill="{OFF}">Parser tests by file <tspan font-weight="400" fill="{SLATE}" font-size="14">tests/test_parser_*.py</tspan></text>')
-r0, rh = 300, 25
-for i, (name, c) in enumerate(files):
-    y = r0 + i * rh
-    hl = name == "multiple integrals"
-    bold = ' font-weight="700"' if hl else ""
-    d.append(f'<text x="{rlab-12}" y="{y+15}" font-size="14" fill="{OFF if hl else SLATE}" text-anchor="end"{bold}>{name}</text>')
-    d.append(f'<rect x="{rlab}" y="{y+3}" width="{f(c*rs)}" height="16" rx="3" fill="{PARSER_C}"/>')
-    d.append(f'<text x="{f(rlab+c*rs+9)}" y="{y+16}" font-size="14" fill="{OFF}"{bold}>{c:,}</text>')
-d.append(f'<line x1="{rlab}" y1="{r0}" x2="{rlab}" y2="{r0+len(files)*rh}" stroke="{SLATE}" stroke-opacity="0.6"/>')
-d.append(f'<line x1="48" y1="610" x2="{DW-48}" y2="610" stroke="{LINE}"/>')
-d.append(f'<text x="48" y="642" font-size="14" fill="{SLATE}">Counts of collected pytest cases. Test growth measures the size of the regression suite; it is not mathematical accuracy, code coverage or production reliability.</text>')
-d.append(f'<text x="48" y="666" font-size="14" fill="{SLATE}">Reproduce with <tspan font-family="{MONO}" fill="{DIM}">python -m pytest --collect-only -q</tspan></text>')
-d.append("</g></svg>\n")
-write("engineering-dashboard.svg", "\n".join(d))
-
-# ------------------------------------------------------------------ diagram kit
-STYLE = {
-    "built": dict(fill=PANEL, stroke=BLUE, dash="", title=OFF, tag="BUILT", tagc=BLUE),
-    "standalone": dict(fill=OBS, stroke=CYAN, dash="", title=OFF, tag="STANDALONE", tagc=CYAN),
-    "planned": dict(fill=OBS, stroke=SLATE, dash=' stroke-dasharray="7 5"', title=DIM, tag="PLANNED", tagc=SLATE),
-    "io": dict(fill="#121C2C", stroke="#3B4A61", dash="", title=OFF, tag="", tagc=SLATE),
+DARK = {
+    "bg": "#0B1220", "panel": "#111C30", "line": "#27364F", "ink": "#F3F6FB", "muted": "#A3B2C8",
+    "blue": "#3B82F6", "blue_ink": "#8AB8FF", "teal": "#0D9488", "teal_ink": "#4FD1C0",
+    "amber": "#C08A2E", "amber_ink": "#E8BE6A", "dash": "#6B7D97",
 }
+LIGHT = {
+    "bg": "#F6F8FC", "panel": "#FFFFFF", "line": "#CFD9E6", "ink": "#0E1A2B", "muted": "#4B5C73",
+    "blue": "#2563EB", "blue_ink": "#1D4ED8", "teal": "#008A7A", "teal_ink": "#0B6B61",
+    "amber": "#B45309", "amber_ink": "#8F4208", "dash": "#7A8AA0",
+}
+SANS = "Inter,'SF Pro Display','Segoe UI','Helvetica Neue',Arial,sans-serif"
+MONO = "'JetBrains Mono','SF Mono',Menlo,Consolas,'Liberation Mono',monospace"
+SERIF = "'STIX Two Text','Cambria Math',Cambria,Georgia,'Times New Roman',serif"
 
 
-def box(x, y, w, h, title, sub, kind, tag=True):
-    s = STYLE[kind]
-    out = [f'<rect x="{f(x)}" y="{f(y)}" width="{f(w)}" height="{f(h)}" rx="12" fill="{s["fill"]}" stroke="{s["stroke"]}" stroke-width="2"{s["dash"]}/>']
-    cx = x + w / 2
-    if tag and s["tag"]:
-        out.append(f'<text x="{f(cx)}" y="{f(y+22)}" font-size="11.5" font-weight="700" letter-spacing="1.6" fill="{s["tagc"]}" text-anchor="middle">{s["tag"]}</text>')
-        ty = y + h / 2 + 10
-    else:
-        ty = y + h / 2 + (2 if sub else 8)
-    out.append(f'<text x="{f(cx)}" y="{f(ty)}" font-size="20" font-weight="700" fill="{s["title"]}" text-anchor="middle">{esc(title)}</text>')
-    if sub:
-        out.append(f'<text x="{f(cx)}" y="{f(ty+23)}" font-size="14.5" fill="{SLATE}" text-anchor="middle">{esc(sub)}</text>')
-    return "".join(out)
+def num(value):
+    return f"{value:.1f}".rstrip("0").rstrip(".")
 
 
-def arrow(pts, dashed=False, color=None):
-    color = color or "#7C8CA3"
-    da = ' stroke-dasharray="5 5"' if dashed else ""
-    return f'<path d="{path(pts)}" fill="none" stroke="{color}" stroke-width="2"{da} marker-end="url(#ah)"/>'
+def esc(text):
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-def diagram(name, w, h, title, subtitle, body, legend=("built", "standalone", "planned"), desc=""):
-    leg = []
-    lx = w - 40
-    items = list(reversed(legend))
-    for k in items:
-        s = STYLE[k]
-        label = {"built": "built, in the app", "standalone": "built, standalone", "planned": "planned"}[k]
-        tw = len(label) * 7.6 + 30
-        lx -= tw
-        leg.append(f'<rect x="{f(lx)}" y="44" width="18" height="12" rx="3" fill="{s["fill"]}" stroke="{s["stroke"]}" stroke-width="2"{s["dash"].replace("7 5","4 3")}/>'
-                   f'<text x="{f(lx+25)}" y="55" font-size="14" fill="{SLATE}">{label}</text>')
-        lx -= 14
-    write(name, f"""<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-labelledby="t d">
+def text(x, y, content, size, fill, weight=400, anchor="start", family=None, spacing=None):
+    extra = f' font-family="{family}"' if family else ""
+    extra += f' letter-spacing="{spacing}"' if spacing else ""
+    extra += f' text-anchor="{anchor}"' if anchor != "start" else ""
+    extra += f' font-weight="{weight}"' if weight != 400 else ""
+    return f'<text x="{num(x)}" y="{num(y)}" font-size="{size}" fill="{fill}"{extra}>{esc(content)}</text>'
+
+
+def rect(x, y, w, h, radius, fill, stroke="none", width=1.5, dashed=False):
+    dash = ' stroke-dasharray="6 5"' if dashed else ""
+    return (f'<rect x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}" rx="{radius}" fill="{fill}" '
+            f'stroke="{stroke}" stroke-width="{width}"{dash}/>')
+
+
+def line(points, stroke, width=1.5, opacity=1.0, extra=""):
+    d = "M" + " L".join(f"{num(x)} {num(y)}" for x, y in points)
+    return f'<path d="{d}" fill="none" stroke="{stroke}" stroke-width="{width}" stroke-opacity="{opacity}"{extra}/>'
+
+
+def svg(w, h, title, desc, body, theme):
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-labelledby="t d">
 <title id="t">{esc(title)}</title>
 <desc id="d">{esc(desc)}</desc>
-<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#7C8CA3"/></marker></defs>
-{card(w, h)}
+{rect(0.75, 0.75, w - 1.5, h - 1.5, 18, theme["bg"], theme["line"])}
 <g font-family="{SANS}">
-<text x="40" y="56" font-size="23" font-weight="700" fill="{OFF}">{esc(title)}</text>
-<text x="40" y="84" font-size="15.5" fill="{SLATE}">{esc(subtitle)}</text>
-{''.join(leg)}
 {body}
 </g>
 </svg>
-""")
+"""
 
 
-# ------------------------------------------------------------------ A: current application
-bw, gap, x0 = 200, 40, 40
-col = lambda i: x0 + i * (bw + gap)
-r1, r2, bh = 124, 294, 100
-A = []
-A.append(box(col(0), r1, bw, bh, "Typed command", "interactive CLI", "io"))
-A.append(box(col(1), r1, bw, bh, "Legacy parser", "parse_expr-based", "built"))
-A.append(box(col(2), r1, bw, bh, "Classifier", "problem type", "built"))
-A.append(box(col(3), r1, bw, bh, "SymPy solver", "symbolic engine", "built"))
-A.append(box(col(4), r1, bw, bh, "Graphing", "PNG via Matplotlib", "built"))
-A.append(box(col(3), r2, bw, bh, "Step generator", "rule-named steps", "built"))
-A.append(box(col(2), r2, bw, bh, "Verifier", "per-type checks", "built"))
-A.append(box(col(1), r2, bw, bh, "Result", "steps · answer · check", "io"))
-mid1, mid2 = r1 + bh / 2, r2 + bh / 2
-for i in range(4):
-    A.append(arrow([(col(i) + bw + 3, mid1), (col(i + 1) - 5, mid1)]))
-A.append(arrow([(col(3) + bw / 2, r1 + bh + 3), (col(3) + bw / 2, r2 - 5)]))
-A.append(arrow([(col(3) - 3, mid2), (col(2) + bw + 5, mid2)]))
-A.append(arrow([(col(2) - 3, mid2), (col(1) + bw + 5, mid2)]))
-# library strip
-A.append(f'<rect x="{col(0)}" y="440" width="{col(4)+bw-col(0)}" height="56" rx="12" fill="none" stroke="#3B4A61" stroke-width="1.5" stroke-dasharray="6 5"/>')
-A.append(f'<text x="{col(0)+22}" y="474" font-size="15.5" fill="{SLATE}"><tspan font-weight="700" fill="{DIM}">Library modules, not in the command loop:</tspan>  OpenCV image preprocessing · LaTeX → command translator</text>')
-diagram("architecture-current.svg", 1200, 530, "A · Current symbolic application",
-        "What runs today when a command is typed (mathbridge/main.py → solve_text)", "".join(A), legend=("built",),
-        desc="Typed command, then legacy parser, classifier and SymPy solver. The solver feeds graphing (PNG output) and the step generator; steps go to the verifier and then the result. OpenCV preprocessing and the LaTeX translator exist as library modules outside the command loop.")
+# ---------------------------------------------------------------------------
+# Identity: tangent lines and their envelope
+# ---------------------------------------------------------------------------
 
-# ------------------------------------------------------------------ B: safe parser
-B = []
-bw6, g6, x6 = 168, 26, 40
-c6 = lambda i: x6 + i * (bw6 + g6)
-rb1, rb2 = 124, 300
-B.append(box(col(0), rb1, bw, bh, "LaTeX input", "", "io"))
-B.append(box(col(1), rb1, bw, bh, "LaTeX guard", "check · translate · verify", "standalone"))
-B.append(box(col(2), rb1, bw, bh, "Entry points", "one per input type", "standalone"))
-B.append(box(col(3), rb1, bw, bh, "Text input", "", "io"))
-B.append(arrow([(col(0) + bw + 3, rb1 + bh / 2), (col(1) - 5, rb1 + bh / 2)]))
-B.append(arrow([(col(1) + bw + 3, rb1 + bh / 2), (col(2) - 5, rb1 + bh / 2)]))
-B.append(arrow([(col(3) - 3, rb1 + bh / 2), (col(2) + bw + 5, rb1 + bh / 2)]))
-core = [("Tokenizer", "allowlist only"), ("Pratt grammar", "depth-limited"), ("Immutable AST", "frozen nodes"),
-        ("Static guards", "size estimates"), ("Builder", "explicit SymPy")]
-B.append(f'<rect x="{c6(0)-14}" y="{rb2-34}" width="{c6(4)+bw6-c6(0)+28}" height="{bh+56}" rx="16" fill="{OBS}" fill-opacity="0.55" stroke="{LINE}" stroke-width="1.5"/>')
-B.append(f'<text x="{c6(4)+bw6}" y="{rb2-12}" font-size="13" font-weight="700" letter-spacing="1.6" fill="{CYAN}" text-anchor="end">CORE PIPELINE · EVERY ROUTE</text>')
-for i, (t, s) in enumerate(core):
-    B.append(box(c6(i), rb2, bw6, bh, t, s, "standalone", tag=False))
-    if i:
-        B.append(arrow([(c6(i - 1) + bw6 + 3, rb2 + bh / 2), (c6(i) - 5, rb2 + bh / 2)]))
-B.append(box(c6(5) + 14, rb2, bw6 - 14, bh, "Result", "typed object", "io"))
-B.append(arrow([(c6(4) + bw6 + 3, rb2 + bh / 2), (c6(5) + 9, rb2 + bh / 2)]))
-# entry -> tokenizer elbow (between rows)
-ex = col(2) + bw / 2
-B.append(arrow([(ex, rb1 + bh + 3), (ex, 246), (c6(0) + bw6 / 2, 246), (c6(0) + bw6 / 2, rb2 - 5)]))
-# rejection rail
-rail_y = 470
-B.append(f'<rect x="{c6(0)-14}" y="{rail_y}" width="{c6(4)+bw6-c6(0)+28}" height="50" rx="12" fill="none" stroke="{SLATE}" stroke-width="1.6" stroke-dasharray="6 5"/>')
-B.append(f'<text x="{c6(0)+8}" y="{rail_y+31}" font-size="15.5" fill="{DIM}"><tspan font-weight="700">Typed rejection</tspan><tspan fill="{SLATE}">  ·  MathSyntaxError · AmbiguousNotationError · LimitExceededError · UndefinedExpressionError</tspan></text>')
-for i in range(5):
-    xx = c6(i) + bw6 / 2
-    B.append(f'<path d="M{f(xx)} {rb2+bh+4} L{f(xx)} {rail_y-4}" stroke="{SLATE}" stroke-width="1.6" stroke-dasharray="4 4"/>')
-B.append(f'<text x="40" y="560" font-size="15" fill="{SLATE}">The caller picks one entry point; the LaTeX guard routes each input to exactly one. There is no fallback to the legacy parser.</text>')
-diagram("architecture-safe-parser.svg", 1200, 590, "B · Standalone safe mathematical parser",
-        "Implemented and tested in mathbridge/parser/; not yet called by the application", "".join(B), legend=("standalone",),
-        desc="LaTeX input passes the LaTeX guard (raw checks, translation, cross-check) into the entry points for commands, ODEs and matrices; text input goes directly to one entry point chosen by the caller. Every route runs the core pipeline: tokenizer, Pratt grammar, immutable AST, static guards and builder, producing a typed result. Any stage can reject the input with a typed error. There is no fallback to the legacy parser.")
 
-# ------------------------------------------------------------------ C: target system
-C = []
-zw, zg, zx = 196, 36, 40
-zc = lambda i: zx + i * (zw + zg)
-zones = ["DEVICE", "SERVICE", "RECOGNITION", "REASONING", "EXPLANATION"]
-rows = [140, 262, 384, 506]
-ch = 92
-for i, zname in enumerate(zones):
-    C.append(f'<rect x="{zc(i)-12}" y="104" width="{zw+24}" height="508" rx="16" fill="{OBS}" fill-opacity="0.45" stroke="{LINE}"/>')
-    C.append(f'<text x="{zc(i)+zw/2}" y="128" font-size="12.5" font-weight="700" letter-spacing="1.8" fill="{SLATE}" text-anchor="middle">{zname}</text>')
-C.append(box(zc(0), rows[0], zw, ch, "iPad + Pencil", "handwritten maths", "planned"))
-C.append(box(zc(0), rows[1], zw, ch, "Notes Shortcut", "Apple Notes", "planned"))
-C.append(box(zc(1), rows[1], zw, ch, "FastAPI", "/solve · /solve-image", "planned"))
-C.append(box(zc(2), rows[0], zw, ch, "Preprocessing", "OpenCV", "built"))
-C.append(box(zc(2), rows[1], zw, ch, "OCR model", "evaluate · fine-tune", "planned"))
-C.append(box(zc(2), rows[2], zw, ch, "Confirm LaTeX", "user approves", "planned"))
-C.append(box(zc(3), rows[0], zw, ch, "Safe parser", "parse_safe_latex", "standalone"))
-C.append(box(zc(3), rows[1], zw, ch, "Solver selection", "engine or SymPy", "planned"))
-hh = (ch - 8) / 2
-C.append(f'<rect x="{zc(3)}" y="{rows[2]}" width="{zw}" height="{hh}" rx="10" fill="{OBS}" stroke="{SLATE}" stroke-width="2" stroke-dasharray="7 5"/>')
-C.append(f'<text x="{zc(3)+zw/2}" y="{rows[2]+hh/2+6}" font-size="17" font-weight="700" fill="{DIM}" text-anchor="middle">Reasoning engine</text>')
-C.append(f'<rect x="{zc(3)}" y="{rows[2]+hh+8}" width="{zw}" height="{hh}" rx="10" fill="{PANEL}" stroke="{BLUE}" stroke-width="2"/>')
-C.append(f'<text x="{zc(3)+zw/2}" y="{rows[2]+hh+8+hh/2+6}" font-size="17" font-weight="700" fill="{OFF}" text-anchor="middle">SymPy reference</text>')
-C.append(box(zc(3), rows[3], zw, ch, "Verification", "answers and steps", "planned"))
-C.append(box(zc(4), rows[3], zw, ch, "Explanations", "wording only", "planned"))
-cxm = lambda i: zc(i) + zw / 2
-C.append(arrow([(cxm(0), rows[0] + ch + 3), (cxm(0), rows[1] - 5)]))
-C.append(arrow([(zc(0) + zw + 3, rows[1] + ch / 2 - 14), (zc(1) - 5, rows[1] + ch / 2 - 14)]))
-C.append(arrow([(zc(1) + zw + 3, rows[1] + ch / 2), (zc(1) + zw + 20, rows[1] + ch / 2), (zc(1) + zw + 20, rows[0] + ch / 2), (zc(2) - 5, rows[0] + ch / 2)]))
-C.append(arrow([(cxm(2), rows[0] + ch + 3), (cxm(2), rows[1] - 5)]))
-C.append(arrow([(cxm(2), rows[1] + ch + 3), (cxm(2), rows[2] - 5)]))
-C.append(arrow([(zc(2) + zw + 3, rows[2] + ch / 2), (zc(2) + zw + 20, rows[2] + ch / 2), (zc(2) + zw + 20, rows[0] + ch / 2), (zc(3) - 5, rows[0] + ch / 2)]))
-C.append(arrow([(cxm(3), rows[0] + ch + 3), (cxm(3), rows[1] - 5)]))
-C.append(arrow([(cxm(3), rows[1] + ch + 3), (cxm(3), rows[2] - 5)]))
-C.append(arrow([(cxm(3), rows[2] + ch + 3), (cxm(3), rows[3] - 5)]))
-C.append(arrow([(zc(3) + zw + 3, rows[3] + ch / 2), (zc(4) - 5, rows[3] + ch / 2)]))
-# return path: explanations -> FastAPI -> Notes
-ry = 640
-C.append(arrow([(cxm(4), rows[3] + ch + 3), (cxm(4), ry), (cxm(1), ry), (cxm(1), rows[1] + ch + 5)]))
-C.append(f'<text x="{f((cxm(1)+cxm(4))/2)}" y="{ry+26}" font-size="15" fill="{SLATE}" text-anchor="middle">verified solution and explanation returned through the API</text>')
-C.append(arrow([(zc(1) - 3, rows[1] + ch / 2 + 14), (zc(0) + zw + 5, rows[1] + ch / 2 + 14)]))
-diagram("architecture-target.svg", 1200, 690, "C · Planned end-to-end MathBridge AI",
-        "Target architecture. Dashed components do not exist yet.", "".join(C),
-        desc="Planned: iPad and Apple Pencil, Apple Notes Shortcut and a FastAPI service. Recognition: OpenCV preprocessing (built), an OCR model and user confirmation of LaTeX (planned). Reasoning: the safe parser (built, standalone), solver selection, a reasoning engine (planned) alongside the SymPy reference (built), then verification of answers and steps. Explanations adapt wording only. The verified solution returns through the API to the device.")
+def monogram(x, y, size, theme):
+    """An M: two pylons, the cable y = u^2/4 between them, and a deck."""
+    k = size / 96
+    cable = [(x + (48 + u * 6) * k, y + (62 - u * u * 2.3) * k) for u in (i / 5 - 4 for i in range(41))]
+    parts = [rect(x + 1, y + 1, size - 2, size - 2, num(22 * k), theme["panel"], theme["line"], num(max(1.5 * k, 1)))]
+    for px in (24, 72):
+        parts.append(line([(x + px * k, y + 73 * k), (x + px * k, y + 24 * k)], theme["ink"], num(5 * k),
+                          extra=' stroke-linecap="round"'))
+    parts.append(line(cable, theme["blue"], num(5 * k), extra=' stroke-linecap="round" stroke-linejoin="round"'))
+    parts.append(line([(x + 15 * k, y + 73 * k), (x + 81 * k, y + 73 * k)], theme["teal"], num(3.4 * k),
+                      extra=' stroke-linecap="round"'))
+    return "".join(parts)
 
-if ARGS.check:
-    stale = [n for n in ASSET_NAMES
-             if not (ASSETS_DIR / n).is_file() or not filecmp.cmp(OUT / n, ASSETS_DIR / n, shallow=False)]
-    _TMP.cleanup()
-    if stale:
-        print("Out of date: " + ", ".join(stale) + ". Run: python docs/tools/generate_readme_assets.py")
-        sys.exit(1)
-    print(f"docs/assets is up to date ({len(ASSET_NAMES)} files).")
-else:
-    print(f"Wrote {len(ASSET_NAMES)} files to {OUT}")
+
+def envelope(x, y, w, h, theme, clip):
+    """Lines v = c*u - c^2 (solutions of v = u*v' - (v')^2) and their envelope v = u^2/4, |u| <= 4.4."""
+    low, high = -2.1, 5.0
+    sx, sy = w / 8.8, h / (high - low)
+
+    def at(u, v):
+        return x + (u + 4.4) * sx, y + (high - v) * sy
+
+    parts = [f'<clipPath id="{clip}"><rect x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}"/></clipPath>',
+             f'<g clip-path="url(#{clip})">']
+    for i in range(-22, 23):
+        c = i / 10
+        strong = i % 11 == 0 and i != 0
+        parts.append(line([at(-4.4, -4.4 * c - c * c), at(4.4, 4.4 * c - c * c)],
+                          theme["teal_ink" if strong else "blue_ink"], 1.6 if strong else 1, 0.85 if strong else 0.28))
+    curve = [at(u / 10, u * u / 400) for u in range(-44, 45)]
+    parts.append(line(curve, theme["blue"], 4.5, extra=' stroke-linecap="round" stroke-linejoin="round"'))
+    parts.append("</g>")
+    for c in (-1.1, 1.1):
+        cx, cy = at(2 * c, c * c)
+        parts.append(f'<circle cx="{num(cx)}" cy="{num(cy)}" r="6" fill="{theme["teal"]}" stroke="{theme["bg"]}" stroke-width="2"/>')
+    return "".join(parts)
+
+
+TAGLINE = "Verified Mathematical Intelligence"
+HERO_DESC = ("The name MathBridge with the direction Verified Mathematical Intelligence. Straight lines y = Cx - C squared "
+             "form a net; the curve they touch, y = x squared over 4, has the shape of a suspension bridge cable. The "
+             "lines and the curve all solve the same differential equation, y = x y' - (y') squared.")
+
+
+def hero(theme, mobile):
+    if mobile:
+        w, h = 640, 600
+        body = [
+            envelope(32, 286, 576, 226, theme, "net"), monogram(32, 36, 64, theme),
+            text(31, 164, "MathBridge", 66, theme["ink"], 700, spacing="-1.5"),
+            text(33, 206, TAGLINE, 28, theme["blue_ink"], 600),
+            text(33, 246, "Symbolic mathematics in Python,", 21, theme["muted"]),
+            text(33, 274, "with answers checked independently.", 21, theme["muted"]),
+            text(320, 560, "y = x·y′ − (y′)²", 24, theme["ink"], anchor="middle", family=SERIF),
+        ]
+    else:
+        w, h = 1280, 440
+        body = [
+            envelope(690, 44, 534, 300, theme, "net"), monogram(64, 60, 76, theme),
+            text(61, 226, "MathBridge", 88, theme["ink"], 700, spacing="-2.5"),
+            text(64, 280, TAGLINE, 33, theme["blue_ink"], 600),
+            text(64, 332, "Symbolic mathematics in Python, with answers", 21, theme["muted"]),
+            text(64, 362, "checked independently and doubt stated openly.", 21, theme["muted"]),
+            text(957, 384, "y = x·y′ − (y′)²", 25, theme["ink"], anchor="middle", family=SERIF),
+            text(957, 412, "Every line solves it. So does the curve, which the family y = Cx − C² misses.", 16,
+                 theme["muted"], anchor="middle"),
+        ]
+    return svg(w, h, f"MathBridge: {TAGLINE}", HERO_DESC, "\n".join(body), theme)
+
+
+def social_preview():
+    theme = DARK
+    body = [
+        envelope(748, 84, 484, 380, theme, "net"), monogram(72, 92, 92, theme),
+        text(68, 306, "MathBridge", 100, theme["ink"], 700, spacing="-3"),
+        text(72, 368, TAGLINE, 38, theme["blue_ink"], 600),
+        text(72, 432, "Equations, calculus, matrices and ODEs", 27, theme["muted"]),
+        text(72, 470, "in Python, checked independently.", 27, theme["muted"]),
+        text(990, 520, "y = x·y′ − (y′)²", 32, theme["ink"], anchor="middle", family=SERIF),
+        text(72, 572, "Python  ·  SymPy  ·  LaTeX", 22, theme["teal_ink"], 600, family=MONO),
+    ]
+    return svg(1280, 640, f"MathBridge: {TAGLINE}", HERO_DESC, "\n".join(body), theme)
+
+
+# ---------------------------------------------------------------------------
+# Dashboard
+# ---------------------------------------------------------------------------
+
+SUITES = (("application", "Application", "blue"), ("parser", "Safe parser", "teal"),
+          ("execution", "Isolated execution and verification", "amber"))
+PLATFORMS = (
+    ("Application", "macOS", COUNTS["application"], 0),
+    ("Safe parser", "macOS", COUNTS["parser"], 0),
+    ("Isolated execution", "macOS", COUNTS["execution"] - SKIPPED_ON_MACOS, SKIPPED_ON_MACOS),
+    ("Isolated execution", "hardened Linux ARM64", COUNTS["execution"], 0),
+)
+CHECKED = ("Equations and systems", "Matrix operations", "Antiderivatives", "ODE solutions")
+UNCHECKED = ("Derivatives", "Definite integrals", "Limits")
+DASHBOARD_DESC = (
+    f"Collected test cases, {DATE}. Original baseline: {COUNTS['application']:,}. Independently reviewed inventory, "
+    f"approved with no findings: {TOTAL:,}, made of {COUNTS['application']:,} application, "
+    f"{COUNTS['parser']:,} safe parser and {COUNTS['execution']:,} isolated execution tests, 0 failures. The execution "
+    f"suite passes on hardened Linux ARM64 without skips; {SKIPPED_ON_MACOS} Linux-only tests are skipped on macOS. "
+    "In the new engine, exact checks exist for equations and systems, matrix operations, antiderivatives and ODE solutions, not yet "
+    "for derivatives, definite integrals and limits. Test counts do not measure accuracy or code coverage.")
+
+
+def bar(x, y, w, h, counts, scale, theme):
+    parts, at = [], x
+    for key, _, colour in SUITES:
+        width = counts.get(key, 0) / scale * w
+        if width:
+            parts.append(rect(at, y, width - 2, h, 4, theme[colour]))
+            at += width
+    return "".join(parts)
+
+
+def dashboard(theme, mobile):
+    w, pad = (640, 32) if mobile else (1200, 48)
+    inner = w - 2 * pad
+    small, label = (19, 21) if mobile else (16, 18)
+    body = [text(pad, 58, "Engineering status", 30 if mobile else 28, theme["ink"], 700)]
+    y = 90
+    if mobile:
+        body.append(text(pad, y, f"Test cases, {DATE}", small, theme["muted"]))
+    else:
+        body.append(text(w - pad, 58, f"collected test cases, {DATE}", small, theme["muted"], anchor="end"))
+        y = 58
+
+    # Three figures: baseline, reviewed, added
+    tiles = ((f"{COUNTS['application']:,}", "Original baseline", "application regression suite", "muted"),
+             (f"{TOTAL:,}", "Independently reviewed", "approved, no findings", "teal_ink"),
+             (f"{TOTAL - COUNTS['application']:,}", "Added since the baseline", "parser, execution, verification", "muted"))
+    y += 30
+    for i, (figure, name, note, ink) in enumerate(tiles):
+        tw = inner if mobile else (inner - 40) / 3
+        tx, ty, th = (pad, y + i * 112, 100) if mobile else (pad + i * (tw + 20), y, 132)
+        body.append(rect(tx, ty, tw, th, 12, theme["panel"], theme["line"]))
+        if mobile:
+            body += [text(tx + 22, ty + 64, figure, 44, theme["ink"], 700),
+                     text(tx + 210, ty + 44, name, label, theme["ink"], 600),
+                     text(tx + 210, ty + 73, note, small, theme[ink])]
+        else:
+            body += [text(tx + 24, ty + 62, figure, 48, theme["ink"], 700, spacing="-1"),
+                     text(tx + 24, ty + 92, name, label, theme["ink"], 600),
+                     text(tx + 24, ty + 115, note, small, theme[ink])]
+    y += 3 * 112 + 28 if mobile else 132 + 44
+
+    # Composition: one stacked bar per inventory
+    column = inner if mobile else 640
+    body.append(text(pad, y, "Test inventory", label + 1, theme["ink"], 600))
+    y += 34
+    top = y
+    for name, counts in (("Baseline", {"application": COUNTS["application"]}), ("Reviewed", COUNTS)):
+        body.append(text(pad, y + 21, name, small, theme["muted"]))
+        body.append(bar(pad + 96, y, column - 176, 28, counts, TOTAL, theme))
+        end = pad + 96 + (column - 176) * sum(counts.values()) / TOTAL
+        body.append(text(end + 10, y + 21, f"{sum(counts.values()):,}", small + 1, theme["ink"], 600))
+        y += 44
+    y += 10
+    for key, name, colour in SUITES:
+        body.append(rect(pad, y, 14, 14, 3, theme[colour]))
+        body.append(text(pad + 26, y + 13, f"{name}: {COUNTS[key]:,}", small, theme["muted"]))
+        y += 28
+
+    # Verification coverage
+    vx, vy = (pad, y + 42) if mobile else (pad + column + 56, top - 34)
+    body.append(text(vx, vy, "Exact checks in the new engine", label + 1, theme["ink"], 600))
+    vy += 34
+    for name in CHECKED:
+        body.append(f'<path d="M{num(vx + 1)} {num(vy - 6)} l5 5 l9 -11" fill="none" stroke="{theme["teal_ink"]}" stroke-width="2.6"/>')
+        body.append(text(vx + 30, vy, name, small + 1, theme["ink"]))
+        vy += 31
+    for name in UNCHECKED:
+        body.append(f'<path d="M{num(vx + 1)} {num(vy - 6)} h14" fill="none" stroke="{theme["dash"]}" stroke-width="2.6"/>')
+        body.append(text(vx + 30, vy, f"{name}: no check yet", small + 1, theme["muted"]))
+        vy += 31
+    y = max(y, vy) + 26
+
+    # Platforms
+    body.append(text(pad, y, "Where the latest run passed", label + 1, theme["ink"], 600))
+    y += 16
+    for suite, platform, passed, skipped in PLATFORMS:
+        result = f"{passed:,} passed" + (f", {skipped} skipped" if skipped else "")
+        body.append(line([(pad, y), (w - pad, y)], theme["line"]))
+        if mobile:
+            body += [text(pad, y + 30, suite, small, theme["ink"], 600), text(w - pad, y + 30, result, small, theme["ink"], anchor="end"),
+                     text(pad, y + 55, platform, small - 1, theme["muted"])]
+            y += 72
+        else:
+            body += [text(pad, y + 27, suite, small + 1, theme["ink"], 600), text(pad + 300, y + 27, platform, small + 1, theme["muted"]),
+                     text(w - pad, y + 27, result, small + 1, theme["ink"], anchor="end")]
+            y += 42
+    body.append(line([(pad, y), (w - pad, y)], theme["line"]))
+    notes = (("Counts of tests, not accuracy or code coverage.",) if mobile else
+             ("Counts of tests. They do not measure mathematical accuracy or code coverage.",))
+    for note in notes:
+        y += 34
+        body.append(text(pad, y, note, small, theme["muted"]))
+    return svg(w, int(y + 32), "MathBridge engineering status", DASHBOARD_DESC, "\n".join(body), theme)
+
+
+# ---------------------------------------------------------------------------
+# Diagrams: lanes of steps
+# ---------------------------------------------------------------------------
+# A step is (title, detail, state). Lanes run left to right, or top to bottom on small screens.
+
+APP, NEW, PLAN, IO = "application", "separate", "planned", "io"
+STATES = {
+    APP: ("blue", "existing application code"), NEW: ("teal", "new engine, not connected to the application yet"),
+    PLAN: ("dash", "planned"), IO: ("line", None),
+}
+
+
+class Lane:
+    def __init__(self, name, steps, flow=True, feeds_next=False):
+        self.name, self.steps, self.flow, self.feeds_next = name, steps, flow, feeds_next
+
+
+def arrow(points, theme):
+    (x0, y0), (x1, y1) = points[-2:]
+    size = 7
+    if x1 != x0:
+        s = 1 if x1 > x0 else -1
+        head = [(x1 - s * size, y1 - 5), (x1, y1), (x1 - s * size, y1 + 5)]
+    else:
+        head = [(x1 - 5, y1 - size), (x1, y1), (x1 + 5, y1 - size)]
+    join = ' stroke-linejoin="round" stroke-linecap="round"'
+    return line(points, theme["dash"], 2, extra=join) + line(head, theme["dash"], 2, extra=join)
+
+
+def step(x, y, w, h, title, detail, state, theme, sizes):
+    colour = theme[STATES[state][0]]
+    body = [rect(x, y, w, h, 10, theme["panel"] if state != PLAN else theme["bg"], colour, 2 if state != IO else 1.5, state == PLAN)]
+    lines = detail.split("\n") if detail else []
+    ty = y + h / 2 - (len(lines) * (sizes[1] + 5)) / 2 + sizes[0] * 0.36
+    body.append(text(x + w / 2, ty, title, sizes[0], theme["ink"], 600, "middle"))
+    for i, row in enumerate(lines):
+        body.append(text(x + w / 2, ty + (i + 1) * (sizes[1] + 5) + 1, row, sizes[1], theme["muted"], anchor="middle"))
+    return "".join(body)
+
+
+def legend(x, y, states, theme, size, stacked):
+    parts = []
+    for state in states:
+        name = STATES[state][1]
+        parts.append(rect(x, y - 13, 20, 14, 4, theme["panel"] if state != PLAN else theme["bg"], theme[STATES[state][0]], 2, state == PLAN))
+        parts.append(text(x + 30, y, name, size, theme["muted"]))
+        if stacked:
+            y += 28
+        else:
+            x += 30 + len(name) * size * 0.53 + 26
+    return "".join(parts), y
+
+
+def diagram(title, desc, lanes, note, theme, mobile):
+    states = [s for s in (APP, NEW, PLAN) if any(item[2] == s for lane in lanes for item in lane.steps)]
+    if mobile:
+        w, pad, gap, bw, bh, sizes = 480, 28, 24, 424, 74, (20, 17)
+        body = [text(pad, 50, title, 25, theme["ink"], 700)]
+        keys, y = legend(pad, 86, states, theme, 17, True)
+        body.append(keys)
+        for lane in lanes:
+            y += 22
+            body.append(text(pad, y, lane.name, 18, theme["blue_ink"], 600))
+            y += 14
+            for i, item in enumerate(lane.steps):
+                if i and lane.flow:
+                    body.append(arrow([(w / 2, y - gap + 3), (w / 2, y - 4)], theme))
+                title_, detail, state = item
+                body.append(step(pad, y, bw, bh, title_, detail.replace("\n", " "), state, theme, sizes))
+                y += bh + (gap if lane.flow else 10)
+            y -= gap if lane.flow else 10
+            y += 26
+        y += 6
+        words, row = note.split(), ""
+        for word in words + [None]:
+            if word is None or len(row) + len(word) > 49:
+                body.append(text(pad, y, row.strip(), 17, theme["muted"]))
+                y, row = y + 24, ""
+            row += f"{word} "
+        return svg(w, int(y + 8), title, desc, "\n".join(body), theme)
+
+    w, pad, gap, bh, sizes = 1200, 40, 30, 104, (18, 15.5)
+    body = [text(pad, 56, title, 26, theme["ink"], 700)]
+    y = 90
+    body.append(legend(pad, y, states, theme, 16, False)[0])
+    y += 18
+    previous = None
+    for lane in lanes:
+        y += 38
+        bw = (w - 2 * pad - gap * (len(lane.steps) - 1)) / len(lane.steps)
+        if previous is not None:  # from the last step of the lane above to the first one here
+            middle = y - 30
+            body.append(arrow([(previous[0], previous[1] + 3), (previous[0], middle), (pad + bw / 2, middle), (pad + bw / 2, y + 12)], theme))
+        name_x = pad if previous is None else pad + bw / 2 + 18
+        body.append(text(name_x, y, lane.name, 16, theme["blue_ink"], 600))
+        y += 16
+        for i, (title_, detail, state) in enumerate(lane.steps):
+            x = pad + i * (bw + gap)
+            body.append(step(x, y, bw, bh, title_, detail, state, theme, sizes))
+            if i and lane.flow:
+                body.append(arrow([(x - gap + 4, y + bh / 2), (x - 5, y + bh / 2)], theme))
+        y += bh
+        previous = (w - pad - bw / 2, y) if lane.feeds_next else None
+        y += 18 if lane.feeds_next else 6
+    y += 32
+    body.append(text(pad, y, note, 16, theme["muted"]))
+    return svg(w, int(y + 28), title, desc, "\n".join(body), theme)
+
+
+DIAGRAMS = {
+    "architecture-current": (
+        "What runs today",
+        "Current application: typed command, legacy parser based on parse_expr, classifier, SymPy solver, step generator, "
+        "legacy verifier, answer. The solver also feeds Matplotlib graphs. Image clean-up and the LaTeX translator are "
+        "library modules outside the command loop. The safe parser, isolated solver and new verification are built but "
+        "not connected to the application.",
+        [Lane("Application: python -m mathbridge.main", [
+            ("Command", "typed text", IO), ("Legacy parser", "parse_expr,\nnot safe", APP), ("Classifier", "problem type", APP),
+            ("Solver", "SymPy,\nin process", APP), ("Steps", "method and\nexplanation", APP), ("Verifier", "legacy checks,\npartly numeric", APP),
+            ("Answer", "text and\nPNG graphs", IO)]),
+         Lane("Library modules, outside the command loop", [
+             ("Image clean-up", "OpenCV", APP), ("LaTeX translator", "LaTeX to command text", APP)], flow=False),
+         Lane("New engine, callable from Python", [
+             ("Safe parser", "allowlist grammar", NEW), ("Isolated solver", "one process per job", NEW),
+             ("Verification", "exact checks", NEW), ("Bounded result", "text fields and verdict", NEW)])],
+        "Moving the application to the new engine is the next integration step. Until then it is not protected by it."),
+    "architecture-safe-parser": (
+        "Safe mathematical parser",
+        "Five entry points (expressions and equations, commands, ODEs, matrices, LaTeX) lead into one pipeline: tokenizer "
+        "with allowlists, Pratt grammar, immutable syntax tree, size limits, allowlisted SymPy builder, typed object with "
+        "domain restrictions. Every stage can reject the input with a typed error. No fallback to the legacy parser.",
+        [Lane("One entry point per kind of input", [
+            ("Expressions", "and equations", NEW), ("Commands", "solve, integrate, …", NEW), ("ODEs", "y′, dy/dx, y(0) = 1", NEW),
+            ("Matrices", "det, inv, A x = b", NEW), ("LaTeX", "checked twice", NEW)], flow=False),
+         Lane("The same pipeline for every input", [
+             ("Tokenizer", "allowlists only", NEW), ("Pratt grammar", "depth limit", NEW), ("Syntax tree", "immutable data", NEW),
+             ("Size limits", "before computing", NEW), ("Builder", "allowlisted SymPy", NEW),
+             ("Typed object", "and its domain", IO)]),
+         Lane("Every stage can refuse the input", [
+             ("Syntax error", "position and hint", IO), ("Ambiguous", "asks, never guesses", IO),
+             ("Limit exceeded", "9^9^9 is not computed", IO), ("Undefined", "1/0", IO)], flow=False)],
+        "User text is never executed: no eval, no parse_expr, no attribute access. There is no fallback to the legacy parser."),
+    "architecture-execution": (
+        "Isolated solver execution",
+        "The calling process admits at most two workers, starts a new Python process with a clean environment, and enforces "
+        "a wall-clock deadline of 10 seconds. The worker sets CPU and memory limits, parses, solves and verifies, and "
+        "returns at most 256 KiB. The caller validates the response and returns a result or a typed error.",
+        [Lane("Calling process", [
+            ("Request", "one text, up to 4 KiB", IO), ("Admission", "2 workers per process,\notherwise busy", NEW),
+            ("Start", "new process,\nclean environment", NEW)], feeds_next=True),
+         Lane("Worker process, one job, then exit", [
+             ("Limits", "8 s CPU, 512 MiB\n(memory: Linux only)", NEW), ("Safe parser", "no legacy import", NEW),
+             ("Fixed solver job", "SymPy", NEW), ("Verification", "up to 2 s,\nexact arithmetic", NEW)], feeds_next=True),
+         Lane("Calling process", [
+             ("Bounded read", "10 s deadline,\nup to 256 KiB", NEW), ("Validation", "strict protocol", NEW),
+             ("Result or typed error", "never a traceback", IO)])],
+        "Not a complete sandbox: a process started by a job could escape clean-up with setsid. Trusted internal use only."),
+    "architecture-verification": (
+        "Mathematical verification",
+        "The check receives the problem as parsed, the raw answer and its conditions. It reads the domain as written, "
+        "computes an exact residual, and looks for a separate completeness certificate. The verdict is verified, "
+        "inconclusive, disproven or unsupported. Disproven answers are withheld.",
+        [Lane("What the solver claims", [
+            ("Problem as written", "before SymPy cancels", NEW), ("Raw answer", "not the printed text", NEW),
+            ("Conditions", "for example a ≠ 0", NEW)], flow=False, feeds_next=True),
+         Lane("What is checked, without the solver", [
+             ("Domain", "poles, logarithms,\nsymbolic powers", NEW), ("Exact residual", "substitute, differentiate,\nrecompute", NEW),
+             ("Certificate", "are these all solutions?\nseparate from the check", NEW)], feeds_next=True),
+         Lane("What is reported", [
+             ("Verified", "exact, with assumptions", IO), ("Inconclusive", "answer kept,\nreason given", IO),
+             ("Disproven", "answer withheld", IO), ("Unsupported", "no check exists yet", IO)], flow=False)],
+        "Numerical agreement never counts as proof. “Exact” means exact within SymPy; it is not a formal proof."),
+    "architecture-target": (
+        "Target architecture for V1.0",
+        "Planned inputs on any device: mathematical keyboard, handwriting with finger or stylus, notebook camera, image "
+        "upload. Planned recognition with editable confirmation. Existing safe parser, isolated solver and verification. "
+        "Planned structured reasoning, API, browser workspace and native apps.",
+        [Lane("Input on any device", [
+            ("Maths keyboard", "typed or LaTeX", PLAN), ("Handwriting", "finger or stylus", PLAN),
+            ("Notebook camera", "phone or tablet", PLAN), ("Image upload", "photo or scan", PLAN)], flow=False, feeds_next=True),
+         Lane("Recognition, confirmed by the user", [
+             ("Image clean-up", "OpenCV module", APP), ("Recognition model", "handwriting to LaTeX", PLAN),
+             ("Editable preview", "nothing is solved\nunconfirmed", PLAN)], feeds_next=True),
+         Lane("Mathematical core", [
+             ("Safe parser", "", NEW), ("Isolated solver", "", NEW), ("Verification", "", NEW),
+             ("Structured reasoning", "steps that can\nbe checked", PLAN)], feeds_next=True),
+         Lane("Delivery", [
+             ("API", "authentication, quotas", PLAN), ("Browser workspace", "phone to desktop", PLAN),
+             ("Native apps", "and sharing workflows", PLAN)], flow=False)],
+        "Dashed parts do not exist yet. Engineering modules build on the same core and are planned as well."),
+    "roadmap": (
+        "Mission May 2027",
+        "Roadmap. Done: mathematics application, safe parser, isolated execution, first exact verification. January 2027 "
+        "target: controlled MVP. Then reasoning and engineering mathematics, recognition and apps, hardening and "
+        "benchmarks. Target for V1.0: 31 May 2027.",
+        [Lane("Built", [
+            ("Application", "solve, explain, plot", APP), ("Safe parser", "text and LaTeX", NEW),
+            ("Isolated execution", "bounded workers", NEW), ("Verification", "equations, matrices,\nintegrals, ODEs", NEW)], flow=False),
+         Lane("January 2027: controlled MVP (target)", [
+             ("Remaining checks", "definite integrals,\nlimits, derivatives", PLAN), ("Integration", "application on\nthe new engine", PLAN),
+             ("Controlled access", "trusted users only", PLAN)]),
+         Lane("After the MVP: planned order", [
+             ("Reasoning", "structured steps", PLAN), ("Constants, units", "formulas", PLAN), ("Engineering", "one field at a time", PLAN),
+             ("Recognition", "handwriting", PLAN), ("Applications", "browser, then native", PLAN)]),
+         Lane("31 May 2027: V1.0 (target)", [
+             ("Hardening", "containers, quotas", PLAN), ("Benchmarks", "published by topic", PLAN), ("V1.0", "public release", PLAN)])],
+        "Dates are targets, not promises. The order may change with what verification shows."),
+}
+
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+
+
+def assets():
+    """file name -> SVG text"""
+    files = {"mathbridge-mark.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" '
+                                    f'aria-labelledby="t">\n<title id="t">MathBridge monogram</title>\n{monogram(0, 0, 96, DARK)}\n</svg>\n',
+             "social-preview.svg": social_preview()}
+    visuals = {"mathbridge-hero": hero, "engineering-dashboard": dashboard}
+    for name, (title, desc, lanes, note) in DIAGRAMS.items():
+        visuals[name] = lambda theme, mobile, args=(title, desc, lanes, note): diagram(*args, theme, mobile)
+    for name, draw in visuals.items():
+        files[f"{name}.svg"], files[f"{name}-light.svg"] = draw(DARK, False), draw(LIGHT, False)
+        files[f"{name}-mobile.svg"] = adaptive(draw(DARK, True))
+    return files
+
+
+def adaptive(dark):
+    """Add a light version to a dark SVG: one rule per colour, applied when the reader prefers light."""
+    rules = "".join(f'[{kind}="{colour}"]{{{kind}:{LIGHT[key]}}}' for key, colour in DARK.items()
+                    for kind in ("fill", "stroke") if f'{kind}="{colour}"' in dark)
+    return dark.replace("<title", f"<style>@media (prefers-color-scheme:light){{{rules}}}</style>\n<title", 1)
+
+
+def digest(name):
+    return hashlib.sha256((ASSETS / name).read_bytes()).hexdigest()
+
+
+def write_png(chrome):
+    """Render social-preview.svg at 1280x640 and store the hash of the SVG in the file."""
+    with tempfile.TemporaryDirectory() as folder:
+        shot = Path(folder) / "shot.png"
+        page = Path(folder) / "page.html"
+        page.write_text(f'<body style="margin:0;background:{DARK["bg"]}"><img src="{(ASSETS / "social-preview.svg").as_uri()}">',
+                        encoding="utf-8")
+        subprocess.run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--window-size=1280,640",
+                        f"--user-data-dir={folder}/profile", f"--screenshot={shot}", page.as_uri()],
+                       check=True, timeout=60, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        data = shot.read_bytes()
+    chunk = b"tEXt" + b"Source\0" + digest("social-preview.svg").encode()
+    end = data.rindex(b"IEND") - 4
+    stamped = struct.pack(">I", len(chunk) - 4) + chunk + struct.pack(">I", zlib.crc32(chunk))
+    (ASSETS / "social-preview.png").write_bytes(data[:end] + stamped + data[end:])
+
+
+def check():
+    stale = [name for name, content in assets().items()
+             if not (ASSETS / name).is_file() or (ASSETS / name).read_text(encoding="utf-8") != content]
+    png = ASSETS / "social-preview.png"
+    if not png.is_file() or digest("social-preview.svg").encode() not in png.read_bytes():
+        stale.append(png.name)
+    return stale
+
+
+def collected():
+    """Test cases per suite, as pytest collects them now."""
+    run = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
+                         cwd=ROOT, capture_output=True, text=True, check=True)
+    found = dict.fromkeys(COUNTS, 0)
+    for row in run.stdout.splitlines():
+        if "::" in row:
+            found[next((k for k, prefix in TEST_FILES.items() if row.startswith(prefix)), "application")] += 1
+    return found
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--check", action="store_true", help="compare docs/assets with a fresh build")
+    group.add_argument("--check-tests", action="store_true", help="compare COUNTS with the collected tests")
+    group.add_argument("--png", metavar="CHROME", help="render social-preview.png with this Chrome or Chromium binary")
+    options = parser.parse_args()
+    if options.check:
+        stale = check()
+        sys.exit(f"Out of date: {', '.join(stale)}" if stale else print("docs/assets is up to date."))
+    if options.check_tests:
+        found = collected()
+        sys.exit(f"Collected {found}, documented {COUNTS}" if found != COUNTS else print(f"{TOTAL:,} tests, as documented."))
+    if options.png:
+        write_png(options.png)
+        return
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    files = assets()
+    for name, content in files.items():
+        (ASSETS / name).write_text(content, encoding="utf-8", newline="\n")
+    print(f"Wrote {len(files)} files to {ASSETS}")
+
+
+if __name__ == "__main__":
+    main()

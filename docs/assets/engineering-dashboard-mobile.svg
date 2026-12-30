@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="1389" viewBox="0 0 640 1389" role="img" aria-labelledby="t d">
+<style>@media (prefers-color-scheme:light){[fill="#0B1220"]{fill:#F6F8FC}[fill="#111C30"]{fill:#FFFFFF}[stroke="#27364F"]{stroke:#CFD9E6}[fill="#F3F6FB"]{fill:#0E1A2B}[fill="#A3B2C8"]{fill:#4B5C73}[fill="#3B82F6"]{fill:#2563EB}[fill="#0D9488"]{fill:#008A7A}[fill="#4FD1C0"]{fill:#0B6B61}[stroke="#4FD1C0"]{stroke:#0B6B61}[fill="#C08A2E"]{fill:#B45309}[stroke="#6B7D97"]{stroke:#7A8AA0}}</style>
+<title id="t">MathBridge engineering status</title>
+<desc id="d">Collected test cases, 30 December 2026. Original baseline: 2,812. Independently reviewed inventory, approved with no findings: 8,459, made of 2,812 application, 4,498 safe parser and 1,149 isolated execution tests, 0 failures. The execution suite passes on hardened Linux ARM64 without skips; 14 Linux-only tests are skipped on macOS. In the new engine, exact checks exist for equations and systems, matrix operations, antiderivatives and ODE solutions, not yet for derivatives, definite integrals and limits. Test counts do not measure accuracy or code coverage.</desc>
+<rect x="0.8" y="0.8" width="638.5" height="1387.5" rx="18" fill="#0B1220" stroke="#27364F" stroke-width="1.5"/>
+<g font-family="Inter,'SF Pro Display','Segoe UI','Helvetica Neue',Arial,sans-serif">
+<text x="32" y="58" font-size="30" fill="#F3F6FB" font-weight="700">Engineering status</text>
+<text x="32" y="90" font-size="19" fill="#A3B2C8">Test cases, 30 December 2026</text>
+<rect x="32" y="120" width="576" height="100" rx="12" fill="#111C30" stroke="#27364F" stroke-width="1.5"/>
+<text x="54" y="184" font-size="44" fill="#F3F6FB" font-weight="700">2,812</text>
+<text x="242" y="164" font-size="21" fill="#F3F6FB" font-weight="600">Original baseline</text>
+<text x="242" y="193" font-size="19" fill="#A3B2C8">application regression suite</text>
+<rect x="32" y="232" width="576" height="100" rx="12" fill="#111C30" stroke="#27364F" stroke-width="1.5"/>
+<text x="54" y="296" font-size="44" fill="#F3F6FB" font-weight="700">8,459</text>
+<text x="242" y="276" font-size="21" fill="#F3F6FB" font-weight="600">Independently reviewed</text>
+<text x="242" y="305" font-size="19" fill="#4FD1C0">approved, no findings</text>
+<rect x="32" y="344" width="576" height="100" rx="12" fill="#111C30" stroke="#27364F" stroke-width="1.5"/>
+<text x="54" y="408" font-size="44" fill="#F3F6FB" font-weight="700">5,647</text>
+<text x="242" y="388" font-size="21" fill="#F3F6FB" font-weight="600">Added since the baseline</text>
+<text x="242" y="417" font-size="19" fill="#A3B2C8">parser, execution, verification</text>
+<text x="32" y="484" font-size="22" fill="#F3F6FB" font-weight="600">Test inventory</text>
+<text x="32" y="539" font-size="19" fill="#A3B2C8">Baseline</text>
+<rect x="128" y="518" width="131" height="28" rx="4" fill="#3B82F6" stroke="none" stroke-width="1.5"/>
+<text x="271" y="539" font-size="20" fill="#F3F6FB" font-weight="600">2,812</text>
+<text x="32" y="583" font-size="19" fill="#A3B2C8">Reviewed</text>
+<rect x="128" y="562" width="131" height="28" rx="4" fill="#3B82F6" stroke="none" stroke-width="1.5"/><rect x="261" y="562" width="210.7" height="28" rx="4" fill="#0D9488" stroke="none" stroke-width="1.5"/><rect x="473.7" y="562" width="52.3" height="28" rx="4" fill="#C08A2E" stroke="none" stroke-width="1.5"/>
+<text x="538" y="583" font-size="20" fill="#F3F6FB" font-weight="600">8,459</text>
+<rect x="32" y="616" width="14" height="14" rx="3" fill="#3B82F6" stroke="none" stroke-width="1.5"/>
+<text x="58" y="629" font-size="19" fill="#A3B2C8">Application: 2,812</text>
+<rect x="32" y="644" width="14" height="14" rx="3" fill="#0D9488" stroke="none" stroke-width="1.5"/>
+<text x="58" y="657" font-size="19" fill="#A3B2C8">Safe parser: 4,498</text>
+<rect x="32" y="672" width="14" height="14" rx="3" fill="#C08A2E" stroke="none" stroke-width="1.5"/>
+<text x="58" y="685" font-size="19" fill="#A3B2C8">Isolated execution and verification: 1,149</text>
+<text x="32" y="742" font-size="22" fill="#F3F6FB" font-weight="600">Exact checks in the new engine</text>
+<path d="M33 770 l5 5 l9 -11" fill="none" stroke="#4FD1C0" stroke-width="2.6"/>
+<text x="62" y="776" font-size="20" fill="#F3F6FB">Equations and systems</text>
+<path d="M33 801 l5 5 l9 -11" fill="none" stroke="#4FD1C0" stroke-width="2.6"/>
+<text x="62" y="807" font-size="20" fill="#F3F6FB">Matrix operations</text>
+<path d="M33 832 l5 5 l9 -11" fill="none" stroke="#4FD1C0" stroke-width="2.6"/>
+<text x="62" y="838" font-size="20" fill="#F3F6FB">Antiderivatives</text>
+<path d="M33 863 l5 5 l9 -11" fill="none" stroke="#4FD1C0" stroke-width="2.6"/>
+<text x="62" y="869" font-size="20" fill="#F3F6FB">ODE solutions</text>
+<path d="M33 894 h14" fill="none" stroke="#6B7D97" stroke-width="2.6"/>
+<text x="62" y="900" font-size="20" fill="#A3B2C8">Derivatives: no check yet</text>
+<path d="M33 925 h14" fill="none" stroke="#6B7D97" stroke-width="2.6"/>
+<text x="62" y="931" font-size="20" fill="#A3B2C8">Definite integrals: no check yet</text>
+<path d="M33 956 h14" fill="none" stroke="#6B7D97" stroke-width="2.6"/>
+<text x="62" y="962" font-size="20" fill="#A3B2C8">Limits: no check yet</text>
+<text x="32" y="1019" font-size="22" fill="#F3F6FB" font-weight="600">Where the latest run passed</text>
+<path d="M32 1035 L608 1035" fill="none" stroke="#27364F" stroke-width="1.5" stroke-opacity="1.0"/>
+<text x="32" y="1065" font-size="19" fill="#F3F6FB" font-weight="600">Application</text>
+<text x="608" y="1065" font-size="19" fill="#F3F6FB" text-anchor="end">2,812 passed</text>
+<text x="32" y="1090" font-size="18" fill="#A3B2C8">macOS</text>
+<path d="M32 1107 L608 1107" fill="none" stroke="#27364F" stroke-width="1.5" stroke-opacity="1.0"/>
+<text x="32" y="1137" font-size="19" fill="#F3F6FB" font-weight="600">Safe parser</text>
+<text x="608" y="1137" font-size="19" fill="#F3F6FB" text-anchor="end">4,498 passed</text>
+<text x="32" y="1162" font-size="18" fill="#A3B2C8">macOS</text>
+<path d="M32 1179 L608 1179" fill="none" stroke="#27364F" stroke-width="1.5" stroke-opacity="1.0"/>
+<text x="32" y="1209" font-size="19" fill="#F3F6FB" font-weight="600">Isolated execution</text>
+<text x="608" y="1209" font-size="19" fill="#F3F6FB" text-anchor="end">1,135 passed, 14 skipped</text>
+<text x="32" y="1234" font-size="18" fill="#A3B2C8">macOS</text>
+<path d="M32 1251 L608 1251" fill="none" stroke="#27364F" stroke-width="1.5" stroke-opacity="1.0"/>
+<text x="32" y="1281" font-size="19" fill="#F3F6FB" font-weight="600">Isolated execution</text>
+<text x="608" y="1281" font-size="19" fill="#F3F6FB" text-anchor="end">1,149 passed</text>
+<text x="32" y="1306" font-size="18" fill="#A3B2C8">hardened Linux ARM64</text>
+<path d="M32 1323 L608 1323" fill="none" stroke="#27364F" stroke-width="1.5" stroke-opacity="1.0"/>
+<text x="32" y="1357" font-size="19" fill="#A3B2C8">Counts of tests, not accuracy or code coverage.</text>
+</g>
+</svg>
